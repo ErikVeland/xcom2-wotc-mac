@@ -64,3 +64,29 @@ build/metal4_temporal
 ```
 
 Next: separate native-output UI overlay from temporal history, prove edge/disocclusion quality and jitter convention with unjittered reference frames, add realistic opaque/material/alpha/mesh workloads, and collect actual GPU timestamps on equivalent workloads. Whole-game rendering, native engine integration, mod-aware cache and actual XCOM performance remain unverified.
+
+## Native-resolution HUD and actual GPU timing milestone
+
+The same original Metal 4 fixture now has a separate native-output render pass after MetalFX temporal reconstruction. It reads the scaled scene texture using exact integer output-pixel coordinates and writes to a different full-resolution target. This preserves the temporal history as scene-only. A moving one-pixel white cross and a translucent panel with a one-pixel border test opaque and linear-colour composition. The CPU compares every RGBA output component against a separate reference based on the uncomposited output and exact shape coverage. The current cross covers 13 pixels and the panel 1,515; no old cross footprint can survive outside those coordinates. The test does not encompass actual game text, video, HUD layouts or tone mapping.
+
+Both the 320×180 → 640×360 fixture and the actual display's 2580×1080 → 3440×1440 quality tier (56.25% of scene pixels) passed 12 frames each. The ultrawide case verified 59,443,200 output pixels (237,772,800 colour components) per run, plus the existing scene motion, depth, cut reset and finiteness assertions. It passed with Metal API validation enabled and without it. No visual game assets or game process were involved.
+
+The test now records actual GPU counter timestamps from a Metal 4 timestamp heap, checks nonzero monotonic timestamps and uses the device's timestamp frequency. Each serial GPU submission brackets scene rendering, MetalFX and the HUD separately. This is a diagnostic boundary interval, not an isolated shader-cycle estimate, and CPU wall time includes three fence waits (but not the later readback). The normal ultrawide run's eleven warmed frames showed:
+- scene GPU interval 0.037–2.116 ms;
+- MetalFX GPU interval 3.179–12.329 ms;
+- HUD GPU interval 0.195–2.890 ms;
+- serial CPU render+scale+HUD wait 4.427–14.430 ms.
+
+The separate API-validation run's scale intervals were 3.256–7.167 ms and serial CPU waits 5.051–8.808 ms. The spread is a reason to collect longer repeated work under controlled load, not to promise a game frame rate. These numbers are not the performance of XCOM, a frame budget guarantee, or a comparison to Feral's renderer. The original install and actual mod workload remain unchanged.
+
+Reproduce:
+```sh
+xcrun clang -O2 -fobjc-arc -arch arm64 -mmacosx-version-min=26.0 \
+  -framework Foundation -framework Metal -framework MetalFX \
+  tests/metal4_temporal.m -o build/metal4_temporal
+build/metal4_temporal
+MTL_DEBUG_LAYER=1 build/metal4_temporal --ultrawide
+build/metal4_temporal --ultrawide
+```
+
+Next: compare a static and moving image against unjittered native-resolution reference geometry at edges/disocclusions, establish a reliable frame-timing harness under controlled load, and carry ordered mod asset/material keys into native shader/pipeline caching. Actual game renderer and full engine fidelity are still open.
