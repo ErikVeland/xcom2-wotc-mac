@@ -66,3 +66,19 @@ All six wrapper totals and file extents match. Every WotC block starts with a si
 ### Expected outcomes
 
 A native package reader and mapped material pipeline are attainable nearer-term milestones. Nothing in this source set turns an Intel PC executable into a verified, full-fidelity native WotC executable automatically. The Switch-derived native compatibility approach can reduce time to an unmodded demonstration only if the necessary authorised local material is available and the actual gameplay gate is passed. A faithful desktop port and Workshop ecosystem remain the long-term target. Work proceeds in small verified modules rather than an ungrounded completion date.
+
+## Native WotC metadata index (27 December)
+
+The independently implemented C++20 reader `src/wotc_metadata.hpp` accepts the observed 845/120 header shape only: bounded name/import/export tables, variable generation arrays, empty dependency rows, and nonoverlapping serialized ranges. It preserves the encoded ANSI/UTF-16 name bytes separately and interns exact names without assuming Unreal's case-folding rules. Object references remain signed, package-local indices. An iterative graph pass verifies the outer chain is acyclic; the local-child index retains every matching reference, including collisions. Cross-package imports, nonempty dependency arrays, object deserialization, script execution, case-equivalence and mod load precedence still need the real contracts.
+
+Independent C++ synthetic checks pass on ARM64 and Rosetta x86-64, including duplicate local path candidates, truncated inputs, malformed references, cycles, overlapping payloads and unsupported dependency rows. The existing separately qualified private, GPL-origin reference decoder remains external; no third-party decoder is linked into the engine. `tools/qualify_wotc_metadata.py` accepts the three exact recorded wrapper hashes and decoded hashes, pipes only validated headers to the native reader, and retains aggregate counts only. Both decoder and reader subprocesses are write/network denied and cannot open the original data or home. No raw game bytes are retained.
+
+Two real M4 Pro runs on the original installed packages:
+
+| Package | Names | Imports | Exports | Maximum outer depth | Ambiguous local keys | Parse + index + check (ms) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Core | 866 | 18 | 1,615 | 4 | 0 | 0.240 / 0.240 |
+| Engine | 18,678 | 170 | 28,384 | 5 | 1 | 4.035 / 4.709 |
+| XComGame | 86,732 | 2,377 | 168,834 | 5 | 0 | 24.175 / 26.707 |
+
+The actual one Engine collision is kept as multiple candidates, not silently resolved. All 201,398 package-local import/export candidates and 198,833 serialized ranges were checked against the prior reference metadata counts. Timing includes header parse, index build and full candidate traversal but excludes decompression and gameplay; it is not a mission loading or FPS improvement claim. No original binary, saves or installed mod changes. There are no user test-run logs yet for the separate experimental Intel performance patch.
