@@ -1,0 +1,7 @@
+/build/
+/tests/swap_test
+*.candidate
+*.app/
+*.trace
+*.sample.txt
+__pycache__/
