@@ -50,3 +50,17 @@ References (Apple primary):
 - https://developer.apple.com/documentation/metalfx/interpolating-frames-with-metalfx
 - https://developer.apple.com/videos/play/wwdc2025/211/
 - https://developer.apple.com/videos/play/wwdc2026/357/
+
+## Moving-scene temporal milestone
+
+`tests/metal4_temporal.m` compiles an original MSL vertex/fragment pipeline with the Metal 4 compiler and draws two instanced quads (stationary checkerboard and independently moving foreground), with a native depth attachment, per-pixel motion attachment, subpixel jitter, explicit resources/argument table, and MetalFX temporal output. It uses 320×180 internal resolution and 640×360 output, no game assets. The analytic test uses MetalFX's current-to-previous pixel motion convention (a +5,+2 object shift produces −5,−2), and checks the corresponding GPU-readback depth values 0.2/0.8, motion and foreground/background colours. It requests history reset on first frame and on a discontinuous relocation/recolour, checks old-location background and all output components for finite values. Two 12-frame runs passed on the M4 Pro. This checks representative interior samples and a cut, not all edge/disocclusion quality or complex game geometry. The second run's warmed-frame serial render+scale CPU wall time including two GPU fence waits was 0.977–3.824 ms; cold first frame 24.549 ms (first-ever run 392.523 ms). This is deliberately not a GPU-only measure, not a frame loop with presentation and not a game FPS result.
+
+Reproduce from the workbench:
+```sh
+xcrun clang -O2 -fobjc-arc -arch arm64 -mmacosx-version-min=26.0 \
+  -framework Foundation -framework Metal -framework MetalFX \
+  tests/metal4_temporal.m -o build/metal4_temporal
+build/metal4_temporal
+```
+
+Next: separate native-output UI overlay from temporal history, prove edge/disocclusion quality and jitter convention with unjittered reference frames, add realistic opaque/material/alpha/mesh workloads, and collect actual GPU timestamps on equivalent workloads. Whole-game rendering, native engine integration, mod-aware cache and actual XCOM performance remain unverified.
