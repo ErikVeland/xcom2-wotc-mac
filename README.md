@@ -16,3 +16,6 @@ The Windows RequestResources fix inspired a Mac-specific hypothesis. Static anal
  
 ## Roadmap
 See docs/native-port.md. Primary goal: source-backed native ARM64 gameplay and modern Metal, preserving full desktop/WotC/mod/save compatibility, with no public release or outreach until Erik explicitly changes scope.
+
+## Native graphics work
+See [Metal 4 and MetalFX renderer](docs/metal4-renderer.md) for actual hardware smoke evidence, graphics-call coverage, and fidelity/performance gates.
