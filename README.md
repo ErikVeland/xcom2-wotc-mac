@@ -1,6 +1,11 @@
 # XCOM 2: War of the Chosen — personal Apple silicon research
 Private, local-only engineering workbench. No publisher cooperation, public distribution, game executables, game assets, saves, SDK files, credentials or third-party source committed. Original Steam install is read-only.
 
+## Layout
+- `intel/` patches and isolated trials for the existing Intel executable. Start with [the findings](docs/intel-findings.md) and [the handover](docs/claude-intel-handover.md).
+- `src/`, `tests/`, `tools/` native Metal port research, plus the original Intel patch tools.
+- Game files, saves, traces and downloaded reference sources stay out of Git.
+
 ## Starting point
 - Feral macOS 1.3.2 (215365.40999), Steam build 5185290, Intel-only under Rosetta on Apple M4 Pro (24 GiB RAM).
 - 221 configured mods, 3440×1440. Games volume is external USB APFS.

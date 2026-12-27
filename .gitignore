@@ -7,3 +7,7 @@
 __pycache__/
 
 /ReferenceSources/
+/Sources/
+.DS_Store
+*.dylib
+*.db

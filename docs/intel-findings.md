@@ -1,0 +1,42 @@
+# Intel executable: what limits it, and what to try
+
+Static analysis and re-reading of existing traces, 27 December 2026. **No variant below has been run in the game yet.** Addresses are file offsets in the retail executable, SHA-256 `850bd43e…`.
+
+## The executable contains a Metal renderer
+
+The game runs on OpenGL, which macOS translates to Metal. The same executable also contains Feral's Metal device, and a preference selects it.
+
+- `UseMetal` in `Software\IndirectX\Direct3D\Config` is read at `0x19d7030` and `0x19fa893`. When true, `0x186ee70` requests core API 3, and the device factory at `0x18d5250` branches to the Metal constructor at `0x18532a0`.
+- That path has its own shader translator (`IdxD3D1xShaderTranslatorMetal`), pipeline caches (`mtl.rp`, `mtl.cp`), presentation through `CAMetalLayer`, and a fallback check for depth formats Apple GPUs lack.
+- Game startup reads the value too (`0x543e96`) and adjusts a texture copy setting to match.
+- The value is absent from Erik's preferences and from Feral's specification files, so Feral probably never supported it for this game. It may crash or draw incorrectly.
+
+## Where time goes
+
+`intel/thread_summary.py` groups existing `sample` reports by thread. Counts are stack observations, not durations.
+
+| Phase | Observation |
+| --- | --- |
+| Loading movie (145 s) | The game thread is asleep in a 10 ms polling loop in 82 of 93 samples (control resource patch) and 74 of 87 (allocator build). The loop at `0x18b163`–`0x18b386` repeats until pending work reaches zero; it looks like the engine's texture streaming wait. |
+| Same moment | The file thread is in `read` in most samples. Texture uploads queue behind the OpenGL worker, which is compiling pipelines. |
+| In game (165–210 s) | The game thread waits for the render thread in about 80–95% of samples. The render thread in turn waits for OpenGL: 27 of 56 active samples in one trace are blocked in `glMapBufferRange`, others in `glGetQueryObject`. |
+
+Speeding up the game thread will therefore not raise the frame rate in these scenes. Earlier allocator, string and file lookup patches worked on the wrong thread for that goal.
+
+## A stale AMD workaround
+
+`EnableScaryPinnedMap` is 0. The executable defaults it to 1 (`0x543add`), and Feral's specification forces 0 only for AMD Navi and Vega GPUs. The preferences record that this AMD rule was applied, so it most likely came from an earlier Mac. Whether it removes the `glMapBufferRange` waits is a hypothesis.
+
+## Variants
+
+`intel/pref_trial.py` clones the verified control profile for every run, changes one preference, and launches it in the existing sandbox. All variants use the RequestResources build `660f9025…`.
+
+| Variant | Change | Question |
+| --- | --- | --- |
+| `metal` | `UseMetal` = 1 | Does it start, draw correctly and run faster? |
+| `control` | none | Reference |
+| `pinned-map` | `EnableScaryPinnedMap` = 1 | Less waiting in buffer maps? |
+| `shader-filter` | Warm only pipelines ≥ 20 ms | Shorter loading movie, without new stutter? |
+| `single-thread-gl` | `UseMTGL` = 0 | Are the OpenGL sync points costing more than threading gains? |
+
+After a normal exit each run writes `result.json` with engine load markers and pipeline counts. `mtl.*` rows confirm that Metal ran. The Metal run shows Apple's performance HUD; OpenGL runs cannot, so compare frame rates with the Instruments capture.

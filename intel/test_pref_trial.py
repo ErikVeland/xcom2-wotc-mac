@@ -1,0 +1,97 @@
+"""Offline tests for the preference trials. No game files needed: python3 -B -m unittest test_pref_trial"""
+import json
+import sqlite3
+import tempfile
+import unittest
+from hashlib import sha256
+from pathlib import Path
+
+import pref_trial
+from pref_transform import D3D, SETUP, VARIANTS, transform, values
+
+TEMPLATE = '''<?xml version="1.0" encoding="UTF-8"?>
+<registry>
+    <key name="HKEY_CURRENT_USER">
+        <key name="Software">
+            <key name="Feral Interactive">
+                <key name="XCOM 2 WotC">
+                    <key name="Setup">
+                        <value name="XCOM2MinCreateTimeFilter" type="integer">0</value>
+                        <value name="XCOM2OnlyWarmSlowShadersOnLoadingScreen" type="integer">0</value>
+                    </key>
+                </key>
+            </key>
+            <key name="IndirectX">
+                <key name="Direct3D">
+                    <key name="Config">
+                        <value name="EnableScaryPinnedMap" type="integer">0</value>
+                        <value name="UseMTGL" type="integer">1</value>
+                    </key>
+                </key>
+            </key>
+        </key>
+    </key>
+</registry>
+'''
+
+
+class Transform(unittest.TestCase):
+    def run_variant(self, name, text=TEMPLATE):
+        data = text.encode()
+        return data, *transform(data, name, sha256(data).hexdigest())
+
+    def test_each_variant_changes_only_its_values(self):
+        for name, edits in VARIANTS.items():
+            for text in (TEMPLATE, TEMPLATE.replace('\n', '\r\n')):
+                before, after, receipt = self.run_variant(name, text)
+                self.assertEqual(len(receipt), len(edits))
+                old, new = before.splitlines(True), after.splitlines(True)
+                added = sum(e[2] is None for e in edits)
+                self.assertEqual(len(new), len(old) + added)
+                self.assertEqual(len(set(new) - set(old)), len(edits))
+                for path, key, _, value in edits:
+                    self.assertEqual(values(after, path)[key], value)
+
+    def test_metal_value_lands_in_the_direct3d_key(self):
+        _, after, _ = self.run_variant('metal')
+        self.assertEqual(values(after, D3D)['UseMetal'], ('integer', '1'))
+        self.assertNotIn('UseMetal', values(after, SETUP))
+
+    def test_rejects_unverified_or_already_changed_preferences(self):
+        with self.assertRaises(ValueError):
+            transform(TEMPLATE.encode(), 'metal')
+        with self.assertRaises(ValueError):
+            self.run_variant('pinned-map', TEMPLATE.replace('PinnedMap" type="integer">0', 'PinnedMap" type="integer">1'))
+
+
+class Results(unittest.TestCase):
+    def test_markers_and_pipeline_classes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)
+            log = dest / pref_trial.DATA / 'Logs/Launch.log'
+            log.parent.mkdir(parents=True)
+            log.write_text('[0020.05] Log: start\n[0065.31] Log: ###### OnlineEventMgr waited 0.00 seconds\n'
+                           '[0100.00] XCom_Maps: , Plot_A, , 10.34\n[0110.00] Log: --- LOADING MOVIE TIME: 38.0 sec ---\n')
+            self.assertEqual(pref_trial.engine_markers(dest), {
+                'first_log_s': 20.05, 'saves_checked_s': 65.31, 'tactical_map_s': 10.34, 'loading_movie_s': 38.0})
+            db = dest / pref_trial.WARMER
+            db.parent.mkdir(parents=True, exist_ok=True)
+            con = sqlite3.connect(db)
+            con.execute('CREATE TABLE objects (id, class)')
+            con.executemany('INSERT INTO objects VALUES (?, ?)', [(1, 'gl.rp'), (2, 'mtl.rp'), (3, 'mtl.rp')])
+            con.commit()
+            con.close()
+            self.assertEqual(pref_trial.pipelines(dest), {'gl.rp': 1, 'mtl.rp': 2})
+
+    def test_missing_log_gives_no_markers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(pref_trial.engine_markers(Path(tmp)), {})
+
+    def test_finder_files_are_ignored_but_mod_aliases_are_not(self):
+        self.assertEqual(pref_trial.without_finder({
+            'a/.DS_Store': {'sha256': 'x', 'mode': 1}, 'b/.DS_Store': {'link': '/mod'}, 'c': {'directory': True}}),
+            {'b/.DS_Store': {'link': '/mod'}, 'c': {'directory': True}})
+
+
+if __name__ == '__main__':
+    unittest.main()
