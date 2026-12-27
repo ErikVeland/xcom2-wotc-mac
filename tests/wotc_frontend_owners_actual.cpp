@@ -1,7 +1,7 @@
 #include "../src/wotc_frontend_owners.hpp"
 #include <iostream>
 using namespace xcom_native;
-int main(){
+int main(int argc,char**){
  try{
  auto read32=[](){uint8_t b[4];require(bool(std::cin.read(reinterpret_cast<char*>(b),4)),"short length");Cursor c{b};return c.u32();};
  auto readstr=[&](){auto n=read32();require(n<=256,"string cap");std::string s(n,'\0');require(bool(std::cin.read(s.data(),n)),"short string");return s;};
@@ -16,7 +16,7 @@ int main(){
  require(std::cin.peek()==std::char_traits<char>::eof(),"extra input");
  FrontendOwners owners(std::move(sources));
  for(size_t i=0;i<n;++i)for(size_t j=0;j<owners.source(i).metadata.imports.size();++j){
-  auto result=owners.query(i,-int32_t(j+1));
+  auto result=owners.query(i,-int32_t(j+1),argc==2);
   std::cout<<i<<' '<<j+1<<' '<<int(result.kind);
   for(auto c:result.candidates)std::cout<<' '<<c.source<<':'<<c.root<<':'<<c.reference<<':'<<int(c.match);
   std::cout<<'\n';

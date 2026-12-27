@@ -28,6 +28,27 @@ class FrontendOwners{
   return p&&p->size()==2&&(*p)[0]==ExactName::ansi("Core")&&(*p)[1]==ExactName::ansi("Package")&&
     signature(m,m.object(e.cls))==ClassSignature{ExactName::ansi("Core"),ExactName::ansi("Class")};
  }
+ // A mixed path is admissible only if the positive outer chain reaches
+ // an exact serialized top-level Core.Package export. This witnesses the
+ // logical namespace, not proprietary linker ownership or load order.
+ static std::optional<std::vector<ExactName>> mixed_import_path(const PackageMetadata& m,int32_t r){
+  std::vector<ExactName> reverse;
+  while(r<0){
+   require(reverse.size()<m.imports.size(),"import outer cycle");
+   const auto& i=m.object(r);reverse.push_back(exact(m,i.name));r=i.outer;
+  }
+  if(!r)return std::nullopt;
+  for(size_t depth=0;r>0;++depth){
+   require(depth<m.exports.size()&&depth<=128,"positive outer chain cap");
+   const auto& e=m.object(r);reverse.push_back(exact(m,e.name));
+   if(!e.outer){
+    if(!package_export(m,e))return std::nullopt;
+    std::reverse(reverse.begin(),reverse.end());return reverse;
+   }
+   r=e.outer; // negative continuation is unqualified
+  }
+  return std::nullopt;
+ }
  std::optional<ClassSignature> export_class(const PackageSource& s,int32_t r)const{
   auto& m=s.metadata;auto cls=m.object(r).cls;
   if(!cls)return std::nullopt;
@@ -57,9 +78,10 @@ public:
   }
  }
  const PackageSource& source(size_t i)const{return sources_.at(i);}
- OwnerResult query(size_t i,int32_t r)const{
+ OwnerResult query(size_t i,int32_t r,bool permitMixed=false)const{
   const auto& m=source(i).metadata;require(r<0,"not import");
-  auto path=import_path(m,r);if(!path)return {ImportKind::unsupportedOuter,{}};
+  auto path=import_path(m,r);if(!path&&permitMixed)path=mixed_import_path(m,r);
+  if(!path)return {ImportKind::unsupportedOuter,{}};
   require(!path->empty(),"empty path");
   if(path->size()==1)return {ImportKind::packageRoot,{}};
   auto it=roots_.find(path->front());if(it==roots_.end())return {ImportKind::noPackage,{}};

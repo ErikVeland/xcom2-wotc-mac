@@ -193,3 +193,89 @@ resolution, native binding, call frames, state transition runtime, or genuine
 menu UI execution. Next gate: qualify called superclass/methods and build
 bounded VM semantics plus real UObject state transitions, preserving native
 service boundaries rather than substituting a menu mock.
+
+## Mixed positive-export outer candidate profile
+Native resolver has an explicit opt-in profile for the previously refused
+positive-export outer chains: the local serialized positive chain must reach
+a verified top-level Core.Package export, preserving names and instance
+numbers. No negative continuation, unqualified root, cycle, or excessive
+depth is accepted. The physical local outer is evidence of the logical
+namespace, not evidence of proprietary engine import precedence.
+
+All 2,232 previously unsupported actual imports in the 37 qualified package
+set meet this structural namespace profile. 1,385 acquire candidate paths
+(15 competing) while 847 lack exact child paths. All 7,508 imports: 6,249
+candidate paths (4,403 unique exact-class, 89 competing, 1,757 unverified
+class-only), 1,074 no-path, 185 root declarations; no structurally unsupported
+outer chains. Independent Python vs ARM64 and Rosetta identical complete
+ordered candidate SHA256 2429a8f0c2ff89d1d811b0aa029622a2886cd32d17c26ee56abcbcf481bc3eb4.
+The synthetic fixture distinguishes qualified positive package root, another
+unproven positive export outer that must still be refused, and two competing
+physical package owners. No selected winners or real linker behavior claimed.
+
+## Actual startup VM call execution and hard blockers
+The native binding profile accepts exact Core/Engine/XComGame standalone
+package aliases, imported class/function/state signatures and exact positive
+export paths. A null ClassIndex is admitted as Core.Class only after its
+actual serialized class header and class-default reference validate.
+Ambiguity, unsupported signatures and missing inheritance fail closed.
+
+Both architectures, independently cross-checked against Python physical
+wrapper and exact member/superclass lookup:
+- XComStartupGameInfo.InitGame and XComMainMenuGame.InitGame both genuinely
+  forward Options (value) and ErrorMessage (out reference) to
+  XComGameInfo.InitGame via FinalFunction. That genuine script in turn executes
+  the exact superclass call to Engine.GameInfo.InitGame.
+- Actual Engine.InitGame local declarations comprise the two string parameters,
+  two string locals, one int, one class and two object locals. Their observed
+  flag prefixes distinguish parameters from locals. The non-string locals
+  are not constructed or initialized by this VM. It enters Engine.InitGame
+  and stops at unimplemented Let (0x0f), stored offset zero.
+- Both actual PendingMatch states begin at their genuine Begin label, dispatch
+  virtual StartMatch to Engine.GameInfo.PendingMatch.StartMatch through the
+  actual state-superclass relation, and enter it. This fails closed at
+  JumpIfNot (0x07), stored offset zero, not a fabricated successful transition.
+- No complete actual method or state is claimed. ErrorMessage external slot
+  is unchanged on blockers; no actual state stop is claimed. Transactional
+  frames implement only typed string value/out forwarding, exact final/virtual
+  dispatch, void return and state Stop. No invented native adapters.
+- Both architectures pass original synthetic fixture execution to genuine
+  final/virtual return and Stop semantics, plus unsupported opcode,
+  wrong-owner and direction refusal.
+
+Identical actual VM trace SHA256
+2a81a1e22ed7829cbd90ae4153d6355af3623d4af3bb35791207be64e1e69465.
+Next: real property/object initialization and Let/JumpIfNot and requisite
+expression semantics in the actual Engine methods. Proprietary native
+services remain explicitly unimplemented. No game process or visual menu.
+
+## Real Engine expression dependencies (no invented instance values)
+The actual Engine.GameInfo.InitGame first Let expression consumes 46 stored
+bytes and targets Engine.GameInfo.MaxPlayers. Its nested virtual declaration
+is exact Engine.GameInfo.GetIntOption, taking two string inputs and one int
+input, returning int. The native opcode is actual Core.Object.Clamp index
+251. Its actual serialized declaration has Native flag, three integer inputs
+and one integer return; the other exact instance operand is
+Engine.GameInfo.MaxPlayersAllowed. No Clamp implementation is installed and
+no instance field value is guessed. The VM validates the actual expression
+references, exact function/native declaration and formal direction/type,
+then stops with unconstructed instance values and unimplemented native
+Clamp, before any instance write.
+
+Actual Engine.GameInfo.PendingMatch.StartMatch's first conditional operand is
+a BoolVariable wrapping the exact Engine.GameInfo.bUsingArbitration field
+with conditional memory target 26. The frame does not construct a game
+instance or guess the boolean, so this branch stops before a state change.
+These exact operand identities and declaration signatures are independently
+verified from physical source bytes by Python and match ARM64/Rosetta VM
+trace exactly: d22c677d9a602587f6d9d201419fee7c5d296478a1069cc9fbc16dc26f347495.
+
+The limited VM executes local string assignments and true out-reference
+propagation on an original fixture, and rolls back the mutated private
+out value when the subsequent opcode is unsupported. Actual startup still
+blocks, retaining untouched external out value and no accepted state.
+Next real work is inherited class default construction for typed instance
+properties, configuration/native runtime initialization semantics, qualified
+GetIntOption/Clamp implementation and full branch target mapping. Pure
+mathematical Clamp behavior alone is not sufficient to construct an actual
+Engine state; no real menu is claimed.
