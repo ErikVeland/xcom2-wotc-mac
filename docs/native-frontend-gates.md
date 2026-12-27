@@ -120,3 +120,33 @@ reference; no third-party source was copied or linked into the reader.
 Next: qualify class-tail defaults, property metadata/type-specific bodies,
 exact import paths, then instruction-level bytecode semantics and native
 runtime binding. Real frontend rendering/state execution remains unverified.
+
+## Exact physical-owner candidate paths
+The standalone alias table is explicitly limited to seven known runtime
+package names with qualified matching files. A merged root is accepted only
+as a top-level exported object whose class reference is a direct Core.Package
+class import (Core.Class signature). Import paths preserve exact name bytes
+and instance numbers; traversal is through positive exported children only.
+No filename suffix inference, case-normalization, package override winner or
+mod ordering is claimed.
+
+ARM64 and Rosetta matched independent Python exact physical-owner/path/class
+candidate vectors for all 7,508 import entries across the 37 qualified
+packages. Identical ordered SHA256:
+62091c914ec707547a8728d876570fc25314c8aa1a8093320dba5197305f64e8.
+- 4,864 imports have candidate paths: 3,214 have one exact-class physical
+  candidate; 74 have competing physical paths; 1,576 have only unverified-class
+  candidates (not resolved).
+- 227 have no exact child path; 185 are package root declarations.
+- All 2,232 structurally unsupported import chains have a positive export
+  as outer, not a negative import-only path. This is a concrete next
+  serialization/linker profile requirement, not missing assets by inference.
+- XComShell specifically has 219 candidate paths (38 unique exact-class,
+  13 competing, 168 unverified-class), 7 no-path imports, 15 root declarations
+  and 196 positive-export-outer paths.
+
+Both native architectures pass the synthetic merged-package/competing-owner,
+missing-path, and unsupported outer fixture. Retain all candidates and
+unsupported outcomes; even a unique exact-class result does not assert actual
+engine ownership until the mod-aware runtime import precedence is verified.
+No actual menu has been executed or constructed.
