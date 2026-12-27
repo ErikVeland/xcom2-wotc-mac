@@ -966,3 +966,102 @@ skeletal mesh animation, actual world actor/component instancing,
 runtime camera and menu scripts. This is executable native rendering
 of a real static map subset, not a complete original native scene,
 playable executable, or main menu.
+
+### Genuine source diffuse textures and authored intro camera key
+
+The selected stationary scene now resolves each actual StaticMesh material
+section with its real component Materials override array (non-null
+overrides take precedence; null falls back to mesh section). Actual
+MaterialInstanceConstant TextureParameterValues nested tagged arrays
+are parsed for the exact Diffuse FName; local parent chain lookup
+retains actual declaring material, selected material and parent.
+Unresolved external materials/textures, multilayer master-material
+parameters (e.g. Bottom_Diffuse/Mid_Diffuse), unsupported resource
+types and compiled shader/lighting graphs are not substituted. The
+original GetMaterial and GetTextureParameterValue native routines
+confirm override and null-to-parent fallback; only exact Diffuse
+parameter bindings are visualized, not the full original shader.
+
+Actual local Texture2D metadata provides original BC1/PF_DXT1 or
+BC3/PF_DXT5 format, selected source mip width/height, signed bulk
+sentinel/byte range and TextureFileCacheName. Engine.Texture CDO SRGB
+true is verified (explicit Texture2D override honoured); source art
+bulk extent and selected mip block size are checked. Three exact
+allowed existing cache names map to their installed .tfc files;
+opened source revision, bounded read, 0x101 external bulk record,
+0x9e2a83c1 Kraken wrapper and exact block range/decoder output are
+verified. Select highest available mip not exceeding 1024 pixels,
+without changing any original cache. Independent Python checks
+the exact packed disk bytes and decoded BC bytes. Invalid bulk
+flags and unqualified TFC cache identity refuse. Actual packed UV0
+is derived from the native vertex factory (8-byte tangent pair
+followed by half2/full float2); native Metal directly samples the
+original BC texture bytes. Neutral material and lighting remain
+diagnostic for unresolved sections.
+
+ARM64/Rosetta independently agree on actual selected texture
+resource bytes and effective section bindings:
+- XComShell: 31 effective material sections; 8 local exact Diffuse
+  bindings; 5 decoded source BC textures, 4,194,304 bytes. Witness
+  3575756cf0595f50359ad90da1be3d98354cfa490203cc61379282daa78668fc.
+- XPACK_Shell_Intro: 66 sections; 49 local exact Diffuse bindings;
+  14 source BC textures, 10,485,760 bytes. Witness
+  f93192ec7d436cc7ec0e82dc2000e5be7d4130ed9ffa5874d75d33740f2bd760
+  (includes actual authored camera row).
+- Independent installed binary proof: 79 exported identities and 82
+  pinned ranges including UTexture2D::Serialize, FTexture2DMipMap,
+  FUntypedBulkData, static vertex factory, material selection and
+  FRotator::MakeFromEuler / Matinee track native routines.
+
+Native Apple M4 Pro actual offscreen textured diagnostics
+(1280×720, locally stored, not game screenshots or playable UI):
+- xcomshell-diffuse-diagnostic.png
+  27 submitted sections, 8 textured (7,916 triangles); 13,367 actual
+  triangles total; 160,057 non-background pixels. PNG SHA256
+  00f1d53b00a01c16c5bd568b6e43e22399f787ffd360bbe4d4b6ff40ffd166d9.
+- xpack_shell_intro-diffuse-diagnostic.png
+  66 submitted sections, 49 textured (49,389 triangles); 51,620
+  actual triangles total; 338,219 non-background pixels. PNG SHA256
+  e66df4c9a71cce654b899f4a3c0a39cc0e0b118012455e2e7c57cfb8231da77f.
+
+The actual authored camera key is also independently linked in the
+intro level: InterpData#3 export2771, SeqAct_Interp#3 action8094 Data
+variable references that actual InterpData, Cam1 variable references
+SeqVar_Object8122 whose ObjValue is actual CameraActor#1 export2465.
+Director track2802 cuts to group Cam1 export2783 at -0.566667 seconds.
+Its movement track2820 provides exactly one synchronized position/Euler
+key at 2.0 seconds, empty group lookup, IME world (actual enum
+IMF_World=0) / IMR_Keyframed=0 defaults and real FOV track2807=90°.
+Source CameraActor has no Base ref (identity world reference frame);
+its aspect comes from actual CameraActor CDO. Original native
+FRotator::MakeFromEuler uses Euler Y,Z,X with 182.04444885253906f
+degrees ratio/truncation. Authored projection uses its actual
+key pose/FOV; diagnostic near/far planes rather than an unverified
+original projection state. No arbitrary Matinee interpolation or
+runtime activation is asserted.
+
+xpack_shell_intro-authored-key-diagnostic.png is an actual native
+textured still at that authored key: 66 draws / 49 textured
+sections / 49,389 textured triangles / 51,620 total triangles /
+790,613 non-background pixels. PNG SHA256
+b020ddfc4651300193bb288dc52191c1c732ca06b10288829a2a227329416114.
+Visual inspection identifies the actual dark/red equipment, chairs,
+incubation apparatus and texture markings at the authored camera
+angle. Remaining unresolved geometry/materials visibly neutral or
+absent; this is NOT a screenshot of live game/menu. All three PNGs
+repeated identical hashes. Final one-frame GPU receipts 0.0801ms,
+0.0818ms, 0.0670ms and cold diagnostic 119.5ms, 96.5ms, 30.1ms
+respectively; not a full-game performance claim.
+
+Reproduce with C++20 tests/wotc_diffuse_actual.cpp and
+tools/inspect_diffuse_resources.py <cooked root> <private decoder>
+<probe>; native Metal .mm counterpart clang++ -std=c++20 -O2
+-ffp-contract=off -Isrc -fobjc-arc -arch arm64 with Metal, Foundation,
+CoreGraphics and ImageIO frameworks, optional fourth oracle argument
+isolated output folder. All imported assets, source cache files and
+installed executable remain untouched. Next gates: actual imported
+mesh/material resources and multilayer parent shader graphs, normal/
+mask/light maps and original lighting, skeletal geometry/animation,
+full object world state and real activation of the camera/Matinee
+selection through startup script/sequence events, actual Scaleform/UI
+menu. No real runtime active main menu or playable native build.
