@@ -205,3 +205,13 @@ So the first version of this fix gained nothing. Unreal has its own answer, made
 **3. Garbage collection stops play every 15 seconds.** The repaired timer shows 120 to 204 ms at 134, 149, 164, 184, 200 and 216 seconds. The analysis of `fast-metal-06` above said that no regular hitch showed up, which was wrong. New test copies, except the control, now collect every 120 seconds (`TimeBetweenPurgingPendingKillObjects`). The cost is that unused objects stay in memory longer.
 
 One 217 ms frame spent 183 ms compiling shaders.
+
+### Built after the eighth run, not yet run in the game
+
+- **`menu` part:** in `record-02` the main macOS thread stood still for 3 seconds, as Erik quit the game. A key press made macOS fill the Services menu, and macOS asked the Shortcuts app for its list and waited for the answer. The add-on now gives macOS an empty menu that is not on screen. This may also explain the freezes of 0.6 to 1 second in `record-01`, where the game thread waited for the main thread. That run did not record the main thread, so it is not confirmed.
+- **`passes` part:** every 3 seconds, it times each render pass of one frame on the graphics chip, and logs its size, formats, and what it loads and stores. This should show what takes graphics time from 15 to 27 ms. No new shaders were built when that jump happened, so the cause is more of the same work, not a new effect.
+- **`7 - Lighter 3D Image`:** draws the 3D scene at 75% of the width and height, which is 56% of the pixels, and enlarges it. It changes the picture, so it is a separate choice and not a fix. It also shows how much of the graphics time depends on resolution.
+
+A first lead on graphics cost: 226 of the 472 pipelines in that run write five RGBA16Float targets at once. That is 40 bytes per pixel, or about 198 MB for each full-screen load or store at 3440 x 1440. If the frame is split into many passes, this copying could be a large share of the time.
+
+New shaders still stop play the first time they appear. In `record-01`, slow mission frames spent 5.8 seconds compiling shader source and 4.7 seconds building pipelines, out of 71.5. macOS keeps the results, so each one should cost this only once. Building them in the background would need changes deep in Feral's renderer, and skipped objects could stay missing. That is not worth the risk before the graphics cost is understood.

@@ -38,7 +38,7 @@ ACCEL = ROOT / 'accel'
 PLAY = ROOT / 'Play'  # the one copy that is reused, so progress in it is kept
 PLAY_ACCEL = ROOT / 'accel-play'  # a build that has finished missions without a crash
 PLAY_PARTS = ('alloc', 'find', 'loc', 'read', 'metal')
-ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'text', 'wait', 'overlap', 'metal', 'trace', 'shaders', 'watch')  # watch only records timings
+ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'text', 'wait', 'overlap', 'metal', 'menu', 'trace', 'shaders', 'passes', 'watch')  # watch only records timings
 # Garbage collection stops play for 110 to 200 ms each time. Every 15 seconds is the stock setting.
 GC_STOCK, GC_LONGER = b'TimeBetweenPurgingPendingKillObjects=15\r\n', b'TimeBetweenPurgingPendingKillObjects=120\r\n'
 PARTS = ('Home', 'XCOM 2 WotC.app', 'XCOM2Data')
@@ -233,13 +233,20 @@ def save_crash_report(dest, since):
     return False
 
 
-def collect_less_often(ini):
-    if ini.count(GC_STOCK) != 1:
-        raise SystemExit('The garbage collection setting is not where it was.')
-    return ini.replace(GC_STOCK, GC_LONGER)
+def edit_ini(ini, scale=100):
+    """Collect garbage less often. Below 100, also draw the 3D scene at that percentage of the width and height."""
+    edits = [(GC_STOCK, GC_LONGER)]
+    if scale != 100:
+        edits += [(b'\r\nScreenPercentage=100.000000\r\n', b'\r\nScreenPercentage=%d.000000\r\n' % scale),
+                  (b'\r\nUpscaleScreenPercentage=False\r\n', b'\r\nUpscaleScreenPercentage=True\r\n')]
+    for old, new in edits:
+        if ini.count(old) != 1:
+            raise SystemExit(f'A setting is not where it was: {old.decode().strip()}')
+        ini = ini.replace(old, new)
+    return ini
 
 
-def stage(variant, name):
+def stage(variant, name, scale=100):
     disk_floor()
     for path, want in ((EXE, EXPECTED), (INI, INI_HASH), (PREF, PREF_SHA), (MODS, MODHASH), (SAVE, SAVE_HASH)):
         if sha(SRC / path) != want:
@@ -257,7 +264,7 @@ def stage(variant, name):
     want = without_finder(verified)
     changed = [PREF]
     if variant != 'control':
-        (dest / INI).write_bytes(collect_less_often((dest / INI).read_bytes()))
+        (dest / INI).write_bytes(edit_ini((dest / INI).read_bytes(), scale))
         changed.append(INI)
     for path in changed:
         want[str(path)] = {**want[str(path)], 'sha256': sha(dest / path)}
@@ -271,7 +278,7 @@ def stage(variant, name):
     sandbox = dest / 'sandbox.sb'
     sandbox.write_text((OLD / 'StringScanControl.sb').read_text()
                        + '\n(deny file-write*\n' + ''.join(f'  (subpath "{p}")\n' for p in denied) + ')\n')
-    (dest / 'staged.json').write_text(json.dumps({'variant': variant, 'edits': edits, 'executable_sha256': EXPECTED}, indent=2))
+    (dest / 'staged.json').write_text(json.dumps({'variant': variant, 'edits': edits, 'scale': scale, 'executable_sha256': EXPECTED}, indent=2))
     return dest
 
 
@@ -415,6 +422,7 @@ def main():
     p.add_argument('--hud', action='store_true', help="show Apple's Metal performance HUD")
     p.add_argument('--accel', default='', help='comma-separated: ' + ', '.join(ACCEL_PARTS))
     p.add_argument('--fps', type=int, default=0, help='hold Metal frames to this even pace; needs the metal part')
+    p.add_argument('--scale', type=int, choices=range(50, 101), default=100, metavar='50-100', help='3D resolution in percent; not for the control')
     p.add_argument('--name', help='run folder name, defaults to the variant')
     p.add_argument('--play', action='store_true')
     p.add_argument('--capture', action='store_true')
@@ -438,7 +446,7 @@ def main():
         if a.play:
             return play()
         print(f'Preparing a fresh isolated copy for "{name}". Please wait for LAUNCH.', flush=True)
-        dest = stage(a.variant, name)
+        dest = stage(a.variant, name, a.scale)
         launch(dest, a.variant, a.hud, a.preflight, accel, a.fps)
 
 

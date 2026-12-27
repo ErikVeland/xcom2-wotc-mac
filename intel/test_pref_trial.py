@@ -130,11 +130,13 @@ class Results(unittest.TestCase):
             con.close()
             self.assertEqual(pref_trial.pipelines(dest), {'gl.rp': 1, 'mtl.rp': 2})
 
-    def test_garbage_collection_edit_changes_one_line(self):
-        ini = b'A=1\r\nTimeBetweenPurgingPendingKillObjects=15\r\nB=2\r\n'
-        self.assertEqual(pref_trial.collect_less_often(ini), b'A=1\r\nTimeBetweenPurgingPendingKillObjects=120\r\nB=2\r\n')
+    def test_ini_edits_change_only_their_lines(self):
+        ini = b'A=1\r\nTimeBetweenPurgingPendingKillObjects=15\r\nUpscaleScreenPercentage=False\r\nScreenPercentage=100.000000\r\nB=2\r\n'
+        slower = ini.replace(b'Objects=15', b'Objects=120')
+        self.assertEqual(pref_trial.edit_ini(ini), slower)
+        self.assertEqual(pref_trial.edit_ini(ini, 75), slower.replace(b'=False', b'=True').replace(b'=100.', b'=75.'))
         with self.assertRaises(SystemExit):
-            pref_trial.collect_less_often(b'A=1\r\n')
+            pref_trial.edit_ini(b'A=1\r\n')
 
     def test_busy_processes_are_named_and_sorted(self):
         listing = ('10000001  99.5 /System/Library/PrivateFrameworks/PhotoLibraryServices.framework/photolibraryd\n'
