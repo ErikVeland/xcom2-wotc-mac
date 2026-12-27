@@ -46,13 +46,13 @@ Each point is marked **run** (seen in the game), **code** (read from the executa
 - `descriptor-NNNN.txt`: every pipeline's formats, blending and vertex layout
 - `accel.log`: every slow frame with its causes, and where the main threads were
 
-The shader capture is new and has not run in the game yet. These files come from the game. Keep them on the machine that made them, and never commit them.
+The shader capture first ran in `record-02`: 1,524 shaders and 472 pipeline descriptions, including the lighting, ambient, bloom, grading and interface shaders listed under [Fidelity](#fidelity). These files come from the game. Keep them on the machine that made them, and never commit them.
 
 The hooks are in [`accel.c`](../intel/accel/accel.c), under `metal`. Addresses there are offsets into the retail 1.3.2 executable.
 
 ## Not known yet
 
-- How much frame rate returns once the wait is removed. The fix is built, not run.
+- How much frame rate returns once both waits, for the end of the frame and for visibility tests, are gone.
 - Why the main macOS thread stalls.
 - Which passes and effects cost the most graphics time.
 
