@@ -4,7 +4,7 @@ No game payload saved. External test-only decoder; native parser owns no codec.
 Output is aggregate counts, names of import package roots and selected classes."""
 import hashlib,pathlib,struct,subprocess,sys
 from qualify_chunk_map import oracle
-root,reader,codec=map(pathlib.Path,sys.argv[1:])
+root,reader,codec=map(pathlib.Path,sys.argv[1:4]); closure="--closure" in sys.argv[4:]
 profile='(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read* (subpath "/Users/veland") (subpath "/Volumes/Media") (subpath "/Volumes/Games/SteamLibrary"))'
 def decode(b,raw):
  q=subprocess.run(["/usr/bin/sandbox-exec","-p",profile,str(codec),str(raw)],input=b,capture_output=True,timeout=8)
@@ -22,10 +22,11 @@ def inspect(buf,raw):
  for _ in range(nn):
   n,p=name(p);p+=8;names.append(n)
  assert p==io
- roots=set()
+ roots=set();imports=[];exports=[]
  for i in range(ni):
   a,b,c,d,outer,e,f=struct.unpack_from("<7i",buf,io+i*28)
   assert all(0<=idx<nn for idx in (a,c,e)) and all(num>=0 for num in (b,d,f)) and -ni<=outer<=ne
+  imports.append((names[e],outer,f))
   if outer==0:roots.add(names[e])
  selected=[]
  p=eo
@@ -35,11 +36,19 @@ def inspect(buf,raw):
   sz,off,fl,net=struct.unpack_from("<4i",buf,p+32);assert 0<=net<=1024 and sz>=0 and (not sz or h<=off<=raw-sz)
   if names[a] in ("XComStartupGameInfo","XComMainMenuGame","UIShell","XComShell","UILibrary_Common","UILibrary_XPACK_Common","UILibrary_PerkIcons","XComEngineMaterials","X2_UnitPalettes","X2NarrativeMoments","XPACK_NarrativeMoments","UEFonts"):
    selected.append(f"E {names[a]} {outer} {cl} {sup} {sz}")
-  p+=68+net*4
+  exports.append((names[a],outer,b,cl,sup));p+=68+net*4
  assert p==dep and not any(buf[dep:])
- return nn,ni,ne,roots,selected
+ def object_name(r):return exports[r-1][0] if r>0 else imports[-r-1][0]
+ package_roots={n for n,outer,instance,cl,sup in exports if outer==0 and cl and object_name(cl)=="Package" and instance==0}
+ classes=[]
+ for j,(n,outer,instance,cl,sup) in enumerate(exports):
+  if outer==cl==0 and n in ("XComStartupGameInfo","XComMainMenuGame","UIShell"):
+   children=sum(q[1]==j+1 for q in exports)
+   classes.append(f"S {n} {object_name(sup) if sup else 'None'} {children}")
+ return nn,ni,ne,roots,selected,package_roots,classes
 def verify(name):
- path=root/(name+".upk"); outer=name in ("startup","startup_loc_int","core","engine","xcomgame")
+ path=root/(name+".upk")
+ with path.open("rb") as f:outer=struct.unpack("<II",f.read(8))==(0x9e2a83c1,2097152)
  with path.open("rb") as f:
   if outer:
    magic,bs,compressed,raw=struct.unpack("<4I",f.read(16));assert magic==0x9e2a83c1 and bs==2097152 and 0<raw<=256*1024**2
@@ -62,7 +71,7 @@ def verify(name):
     if header is None: header=struct.unpack_from("<I",out,8)[0]; assert 32<=header<=16*1024**2
     head.extend(out[:header-len(head)])
     pr.stdin.write(b"OK\n"+out);pr.stdin.flush()
-   nn,ni,ne,roots,selected=inspect(head,raw)
+   nn,ni,ne,roots,selected,package_roots,classes=inspect(head,raw)
    digest=hashlib.sha256(head).hexdigest()
    assert pr.stdout.readline().decode().strip()==f"H {digest} {nn} {ni} {ne}"
    native=[]
@@ -71,12 +80,39 @@ def verify(name):
     if out=="P":break
     if not out:raise ValueError(pr.stderr.read().decode())
     native.append(out)
-   assert native==["I "+n for n in sorted(roots)]+selected
+   assert native==["I "+n for n in sorted(roots)]+selected+["R "+n for n in sorted(package_roots)]+classes
    pr.stdin.close();assert pr.wait(timeout=10)==0
    print(name,"metadata SHA",digest,"names/imports/exports",nn,ni,ne,flush=True)
    print(" roots",", ".join(sorted(roots)),flush=True)
-   for row in selected:print(" ",row,flush=True)
+   for row in selected+classes:print(" ",row,flush=True)
+   return roots,package_roots
   finally:
    if pr.poll() is None:pr.kill();pr.wait()
-for name in ("core","engine","xcomgame","startup","startup_loc_int","xcomshell","uicollection_shell_sf","gfxshellcomponents_sf","3duibp_shell","xpack_shell_chosen","xpack_shell_intro"):
- verify(name)
+seed=("core","engine","xcomgame","startup","startup_loc_int","xcomshell","uicollection_shell_sf","gfxshellcomponents_sf","3duibp_shell","xpack_shell_chosen","xpack_shell_intro")
+done={n:verify(n) for n in seed}
+if closure:
+ # This is a bounded candidate graph, not live load tracing or mod precedence.
+ files={p.stem.casefold():p.stem for p in root.glob("*.upk") if not p.is_symlink()}
+ attempted=set(done);rejected={}
+ for iteration in range(2):
+  roots=set().union(*(r for r,e in done.values()))
+  exported=set().union(*(e for r,e in done.values()))
+  candidates=set()
+  for n in roots:
+   # Filename match is candidate only; do not guess a winner for multiple routes.
+   for k in (n.casefold(),n.casefold()+"_sf"):
+    if k in files:candidates.add(files[k])
+  pending=sorted(candidates-attempted)
+  if len(pending)>48:raise ValueError("frontend candidate bound")
+  for n in pending:
+   attempted.add(n)
+   try:done[n]=verify(n)
+   except (ValueError,AssertionError,TypeError,struct.error,EOFError) as e:
+    rejected[n]=type(e).__name__+":"+str(e)[:160]
+  print("wave",iteration+1,"qualified",len(done),"rejected",len(rejected),flush=True)
+ roots=set().union(*(r for r,e in done.values()))
+ for n in sorted(roots):
+  exact=[p for p,(r,e) in sorted(done.items()) if n in e]
+  candidate=[files[k] for k in (n.casefold(),n.casefold()+"_sf") if k in files]
+  print("root",n,"qualified exact package exports",exact,"filename candidates",candidate,flush=True)
+ print("rejections",rejected,flush=True)

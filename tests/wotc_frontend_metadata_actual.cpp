@@ -32,6 +32,16 @@ int main(int argc,char** argv){
      n=="X2NarrativeMoments"||n=="XPACK_NarrativeMoments"||n=="UEFonts")
     std::cout<<"E "<<n<<' '<<i.outer<<' '<<i.cls<<' '<<i.super<<' '<<i.size<<'\n';
  }
+ std::set<std::string> exportedPackages;
+ for(const auto& i:m.exports)if(i.outer==0&&i.cls&&symbol(m.object(i.cls).name)=="Package"&&i.name.instance==0)
+  exportedPackages.insert(symbol(i.name));
+ for(const auto& n:exportedPackages)std::cout<<"R "<<n<<'\n';
+ for(size_t j=0;j<m.exports.size();++j){
+  const auto& i=m.exports[j];auto n=symbol(i.name);
+  if(i.cls!=0||i.outer!=0||(n!="XComStartupGameInfo"&&n!="XComMainMenuGame"&&n!="UIShell"))continue;
+  size_t children=0;for(const auto& child:m.exports)if(child.outer==int32_t(j+1))++children;
+  std::cout<<"S "<<n<<' '<<(i.super?symbol(m.object(i.super).name):"None")<<' '<<children<<'\n';
+ }
  std::cout<<"P\n"<<std::flush;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 2;}
 }

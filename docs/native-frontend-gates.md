@@ -65,3 +65,34 @@ Do not guess root aliases from case-folded filename matches: resolve package
 exports and exact import identities, detect ambiguity and mod precedence.
 Root-name lists and header hashes for all 11 packages are in scratch
 frontend-arm64.log and frontend-x86_64.log, byte-identical by cmp.
+
+## Two-wave direct/transitive package candidate audit
+A bounded two-wave expansion from the eleven seed packages verified 37 actual
+installed native metadata headers on both architectures (byte-identical
+closure-arm64.log and closure-x86_64.log). One candidate,
+soundbinks_x2032_darkvolunteerpart2_sf, failed the strict profile and remains
+unqualified; no codec or layout inferred. Further roots introduced by wave two
+are not represented as a completed closure. Both architectures match independent
+Python exact package-root exports (root-level Package class, instance zero),
+class superclass identities, and number of immediate export children.
+
+Actual class graph in XComGame:
+- XComStartupGameInfo -> XComGameInfo (2 direct export children)
+- XComMainMenuGame -> XComMainMenuGameInfoNativeBase (2)
+- UIShell -> UIScreen (56)
+
+The explicit NativeBase superclass is strong evidence of the need for native
+runtime implementations, not simply UnrealScript bytecode plus a renderer.
+Some root identities have multiple physical candidates: UILibrary_Common and
+UILibrary_XPACK_Common both in Startup and XComGame; EngineMaterials in Engine,
+Startup, and XComGame; several FX roots in many seek-free packages. Exact object
+identity and actual load precedence must be resolved before choosing a candidate.
+UEFonts and EngineFonts are verified package exports in Startup_LOC_INT.
+EngineResources is in Engine; gfxGamepadIcons and gfxComponents in XComGame
+(the latter also has an installed seek-free filename candidate).
+Zel_RAD has neither a qualified package export nor an exact installed name
+candidate, so remains a concrete unresolved root. A matching root-export
+name does not prove every required child export is present, or that an owner
+wins precedence; a matching standalone filename is weaker still.
+The full private root/candidate audit remains in Games scratch, not in the
+source repository. No game content saved, no game execution.
