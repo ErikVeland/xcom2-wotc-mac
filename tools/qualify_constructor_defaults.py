@@ -92,6 +92,8 @@ expected.update({
 "__ZN6ABrush27GetPrivateStaticClassABrushEPKDs":0x100ec3870,
 "__ZN6ABrush18PrivateStaticClassE":0x1036423b0,
 "__ZN6ABrush34InitializePrivateStaticClassABrushEv":0x100ec3960})
+ranges.update({'b64630:b64688': 'abf78eca6ccf0614c0184d5d1bf16f19119b8e83b0b982ab3507f0d70a3e0e64', 'b8e8e4:b8e941': '4913287375ce30657c01a50fb39fefcb93ff0ebf8fd0739ec35245f54bbede75', '6e2440:6e2490': '7d919be17d645fe8680fa9ed80f369dff811bd825def18ddf71c0217ae5c5633', '6a6000:6a6050': '7b935a491a601d0c2daadb0ab4a106462c3541890d022c3699538f617650c1d3'})
+expected.update({"__ZN10UComponent12PreSerializeER8FArchive":0x100b64630,"__ZN20UStaticMeshComponent9SerializeER8FArchive":0x1006e2440,"__ZN22USkeletalMeshComponent9SerializeER8FArchive":0x1006a6000})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
