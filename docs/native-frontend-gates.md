@@ -1504,3 +1504,63 @@ oracle. 137 exact original symbols and 160 pinned native ranges.
 Reproduce with tests/wotc_shell_spawn_actual.cpp and
 tools/inspect_shell_spawn.py. No fabricated pointer, global world,
 real local player binding or menu claim.
+
+### Registered native portable environment actor in actual XComShell source world
+
+A bounded, owned portable runtime registry now constructs an actual
+source-derived X2LocalEnvMapManager instance rather than only running
+its isolated scalar predicate. It imports actual cooked world/level
+identity and all actor roster references/classes, preserving original
+null slots; roots retain verified imported native class identity
+without inventing script CDOs for absent native root declarations.
+Actual unique-name algorithm increments the class counter and checks
+same outer/name (including every source export). A fresh portable
+registry gives a new stable handle and class bucket entry. These are
+portable handle indices, not original process global UObject indices;
+only the fresh append branch is supported (free-stack reuse remains
+unimplemented). The native AddActorToLevel and SetOwner child append
+and GainedChild callback paths are independently pinned.
+
+The actual source manager inherits 24 tagged default values. Its
+explicit collision enum is COLLIDE_CustomDefault (the base Actor's
+enum is COLLIDE_NoCollision); actual inherited collision Boolean fields
+are absent/zero and there is no Components or CollisionComponent
+default. Original SetCollisionFromCollisionType returns without a
+collision component; original CheckEncroachment returns false when
+bCollideActors is clear, and InitRBPhys skips the empty component
+array. This is the narrow source-backed noncolliding/no-component
+path, no collision simulator for other actors. The earlier native
+allocation/constructor zero/default-copy path and native World
+BeginPlay flag order are independently pinned. Only the declared
+fresh standalone, no-mutator startup context is admitted; it is not
+a claim about a live session's state.
+
+The actual WorldInfo.PreBeginPlay source spawn plan determines
+WorldInfo owner and class. The registry validates the lifecycle before
+insertion, then executes ownership callback, portable InitExecution
+state frame, actual selected inherited PreBeginPlay relevance branch
+(GameInfo.CheckRelevance true when declared BaseMutator absent), empty
+original PostBeginPlay and complete original SetInitialState script's
+Auto path (actual class/superclass metadata has no script states).
+It then assigns the registered manager handle to the WorldInfo field.
+The portable state frame records class node/zero latent opcode; it is
+not the native binary ABI. Unknown earlier real global lifecycle,
+class remapping, nonempty physics/component paths and mutated state
+are refused, not silently substituted.
+
+Observed actual-source ARM64 receipt:
+* source world12938 / level4014 / WorldInfo12939, 214 initial roster
+  slots, 215 after insertion;
+* newly allocated X2LocalEnvMapManager FName instance1, portable
+  handle215, outer2 and WorldInfo/owner3; owner child list is [215];
+* 24 inherited retained source default fields; class bucket1;
+* state frame, pre/post lifecycle and script initialized true;
+* original SetEnableCaptures(false) executes on the registered
+  object and produces both manager flags false; duplicate creation
+  is rejected.
+Independent source/original-token oracle passes; 154 exact binary
+symbols and 178 pinned native ranges. Reproduce with
+tests/wotc_shell_actor_runtime_actual.cpp and
+tools/inspect_shell_actor_runtime.py. Still not a globally initialized
+engine, full UWorld SpawnActor implementation, actual Shell Running
+activation, GRI callback or interactive menu.
