@@ -1101,3 +1101,38 @@ Using the exact original FMaterial and UMaterialInstance serialization callsites
 * ARM64/Rosetta witness SHA256 44f88117d5afca4bc5670f58d325bf8a41f58d0b5bcc05a3e62be87cac89b5ee; native binary receipt 89 exact export-trie symbols and 101 pinned ranges including the original FMaterial::Serialize and UMaterialInstance::Serialize static-parameter call ordering.
 
 Next requires original uniform-expression evaluation and binding, DXBC-to-Metal execution, and actual frontend scene/sequence activation. No game launch or original file modifications.
+
+### Original selected vertex program executing in native Metal
+
+The original AdventFloorDetailsA static-permutation LocalVertexFactory
+base-pass vertex shader is now decoded instruction by instruction from
+the installed D3D SM4 cache, translated to Metal source, compiled and
+run on an Apple M4 Pro. This is original shader arithmetic rather than
+a manually substituted vertex shader. Unsupported token semantics,
+relative addressing, unknown resource types and uninitialised lanes
+fail closed. Native binary proof expanded to 96 exports and 107
+pinned ranges, including original matrix bindings, determinant sign,
+view parameters and the white missing-colour buffer initialization.
+
+The native Metal probe exercises both compute register output and
+real indexed drawing of the exact actual static mesh resources; ten
+original map instances, 52 vertices, 32 triangles, 50 arithmetic
+instructions and fourteen verified original constant-register
+identities. Every one of 1,664 GPU output lanes matches an independent
+Python source-token interpreter to max absolute 0.0002692; native CPU
+interpreter/GPU max difference 0.00006104. Authored Cam1 and alternate
+inspection views both draw visible source geometry (20,744 and 18,884
+pixels). The camera is a declared diagnostic view with stationary
+no-jitter and no-pre-view-rebase settings, not the active game camera.
+The fragment shader explicitly visualises UV output; original pixel
+shader, uniform expressions, materials, lighting and runtime
+activation remain unresolved. The generated PNGs are diagnostic, not
+a main menu or performance benchmark.
+
+Reproduce: clang++ -std=c++20 -O2 -ffp-contract=off -fobjc-arc
+-Isrc -arch arm64 tests/wotc_dx_vertex_actual.mm with Metal,
+Foundation, CoreGraphics and ImageIO frameworks; run
+tools/inspect_dx_vertex.py <cooked root> <private decoder> <probe>
+<diagnostic output prefix>. Original bytecode is read from the local
+authorised installed cache, not committed. No game launch, original
+file modifications or playable menu.

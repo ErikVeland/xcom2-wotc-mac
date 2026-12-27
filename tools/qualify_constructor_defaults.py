@@ -140,6 +140,22 @@ ranges.update({
 "df2200:df2440":"048616289caabc128d95a5f386adeba302b14be9e9b013bd20e54c8bbd2ccef7",
 "df2510:df2628":"0ab7021fa8e8fcffd0afd33b589fbc53e2b3f55e65283ca3f5415f6636322f54",
 "1dcef0:1dd1d0":"ff4f9f539f690f364e9faf9b7a3169a97e3b47622e780e08c5d0fb23ef77eefd"})
+expected.update({
+ "__ZN19FLocalVertexFactory7InitRHIEv":0x1001d2e10,
+ "__ZN35FLocalVertexFactoryShaderParameters4BindERK19FShaderParameterMap":0x1001d32f0,
+ "__ZNK35FLocalVertexFactoryShaderParameters7SetMeshEP7FShaderRK12FMeshElementRK10FSceneView":0x1001d33a0,
+ "__ZN16FD3D11DynamicRHI17SetViewParametersERK10FSceneView":0x100c7fba0,
+ "__ZN16FD3D11DynamicRHI30SetViewParametersWithOverridesERK10FSceneViewRK7FMatrixRK8FVector4S8_":0x100c7fbc0,
+ "_GNullColorVertexBuffer":0x10356c6b0,
+ "__ZTI15TGlobalResourceI22FNullColorVertexBufferE":0x103301e20
+})
+ranges.update({
+"1d2e10:1d32a0":"8c4c4054c87a70bd27bef9fb7550a9b2a87242875506a59963c035536482a0c2",
+"1d32f0:1d3349":"0ddb4e625d03d8e7c8ecda595de0cca56ce04dee8311cb793bdc692b61c769c2",
+"1d33a0:1d35a0":"d5f57f361e84431c0cb4a50959e0bb1520c904f015a7f61bc507bdcbc6979d66",
+"524350:524470":"f937eb174c3f3ac423a38c6bac54558217f09d7d6963f3b16c99c155cc1e7149",
+"c7fba0:c7fc8a":"31eb2a804c3c455e895f18d848b984fef37fcbd278b35b13ff84eec1386d49f6",
+"c7fdae:c7fe19":"a6d2129fbad81ca6648b2db3d87fdd0bd8f7ad02a77ff7cb5e53232d468a7e97"})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -244,4 +260,11 @@ with open(binary,"rb") as f:
  assert call(0x4eabe2)==0x100510290 and call(0x4eabed)==0x10050ffe0 and call(0x4eac03)==0x100510520 and call(0x4eac1d)==0x100510900
  assert call(0x1dcf68)==expected["__ZN9FMaterial9SerializeER8FArchive"] and call(0xdf231b)==expected["__ZN9FMaterial9SerializeER8FArchive"]
  assert call(0xdf2352)==0x100510290 and call(0xdf235e)==0x10050ffe0 and call(0xdf2374)==0x100510520 and call(0xdf238d)==0x100510900
+ assert 0x1001d301b+struct.unpack_from("<i",m,0x1d3017)[0]==expected["_GNullColorVertexBuffer"]
+ assert struct.unpack_from("<Q",m,0x3301db0)[0]==expected["__ZTI15TGlobalResourceI22FNullColorVertexBufferE"]
+ assert struct.unpack_from("<Q",m,0x3301db0+16)[0]==0x100524350
+ assert m[0x52440e:0x524414]==bytes.fromhex("c700ffffffff")
+ assert struct.unpack_from("<2f",m,0x27bdab8)==(-1.0,1.0)
+ for offset,name in ((0x297b55a,"LocalToWorld"),(0x297b574,"LocalToWorldRotDeterminantFlip"),(0x297b5b2,"WorldToLocal")):
+  assert m[offset:offset+2*(len(name)+1)].decode("utf-16le")==name+"\0"
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")
