@@ -3,6 +3,8 @@
 // and no inference of omitted CDO values or live runtime/config precedence.
 #include "wotc_startup_bindings.hpp"
 #include <charconv>
+#include <bit>
+#include <cmath>
 #include <map>
 #include <variant>
 #include <string_view>
@@ -50,7 +52,7 @@ inline std::vector<CdoEnvelopeTag> read_cdo_envelopes(const PackageMetadata& m,i
  }
  return tags;
 }
-using DeclaredScalar=std::variant<int32_t,bool>;
+using DeclaredScalar=std::variant<int32_t,bool,float>;
 struct DeclaredField{
  ScriptRef declaration;std::string name,kind;uint64_t flags=0;
  std::optional<DeclaredScalar> value;std::optional<ScriptRef> layer;
@@ -70,7 +72,7 @@ inline DeclaredBaseline inherited_baseline(const ScriptBindings& bindings,Script
  }
  std::reverse(result.lineage.begin(),result.lineage.end());
  std::vector<std::pair<const char*,const char*>> fields={{"MaxPlayers","IntProperty"},{"MaxPlayersAllowed","IntProperty"},{"bUsingArbitration","BoolProperty"}};
- if(spectators){fields.emplace_back("MaxSpectators","IntProperty");fields.emplace_back("MaxSpectatorsAllowed","IntProperty");}
+ if(spectators){fields.emplace_back("MaxSpectators","IntProperty");fields.emplace_back("MaxSpectatorsAllowed","IntProperty");fields.emplace_back("GameDifficulty","FloatProperty");fields.emplace_back("TimeLimit","IntProperty");}
  for(auto [name,kind]:fields){
   std::optional<ScriptRef> declaration;
   for(auto c:result.lineage)if(auto f=bindings.child(c,ExactName::ansi(name),kind)){require(!declaration,"ambiguous inherited field declaration");declaration=*f;}
@@ -92,6 +94,7 @@ inline DeclaredBaseline inherited_baseline(const ScriptBindings& bindings,Script
     if(ascii_name(m,t.name)!=f.name)continue;
     require(!t.name.instance&&!t.arrayIndex&&!t.opaque&&ascii_name(m,t.type)==f.kind&&layerFields.insert(f.name).second,"inherited scalar tag conflict");
     if(f.kind=="IntProperty"){require(t.valueSize==4,"inherited int size");Cursor cursor{bytes,t.valueOffset};f.value=cursor.i32();}
+    else if(f.kind=="FloatProperty"){require(t.valueSize==4,"inherited float size");Cursor cursor{bytes,t.valueOffset};auto v=std::bit_cast<float>(cursor.u32());require(std::isfinite(v),"nonfinite declared float");f.value=v;}
     else{require(!t.valueSize,"inherited bool size");f.value=t.boolean;}
     f.layer=c;f.tagOffset=t.tagOffset;
    }
@@ -120,7 +123,7 @@ inline StartupIniEvidence startup_ini_evidence(std::string identity,std::string_
   auto eq=line.find('=');if(eq==std::string_view::npos)continue;
   auto key=trim_ini(line.substr(0,eq)),value=trim_ini(line.substr(eq+1));
   bool relevant=section=="Engine.GameInfo"||section=="XComGame.XComGameInfo"||section=="XComGame.XComStartupGameInfo"||section=="XComGame.XComMainMenuGame"||section=="XComGame.XComMainMenuGameInfoNativeBase";
-  if((section=="Configuration"&&key=="BasedOn")||(relevant&&(key=="DefaultGame"||key=="MaxPlayers"||key=="MaxPlayersAllowed"||key=="bUsingArbitration"||key=="MaxSpectators"||key=="MaxSpectatorsAllowed")))
+  if((section=="Configuration"&&key=="BasedOn")||(relevant&&(key=="DefaultGame"||key=="MaxPlayers"||key=="MaxPlayersAllowed"||key=="bUsingArbitration"||key=="MaxSpectators"||key=="MaxSpectatorsAllowed"||key=="GameDifficulty"||key=="TimeLimit")))
    require(result.selected.emplace(std::pair{section,std::string(key)},std::string(value)).second,"duplicate selected config key");
  }
  return result;

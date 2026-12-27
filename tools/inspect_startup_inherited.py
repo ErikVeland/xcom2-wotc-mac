@@ -95,7 +95,9 @@ def cdo(r):
    if n in focus:relevant.append((n,typ,index,value,offset))
   elif typ not in ("IntProperty","FloatProperty","ObjectProperty","NameProperty","StrProperty","ArrayProperty","DelegateProperty","InterfaceProperty","ComponentProperty","ClassProperty","StringRefProperty"):raise ValueError("unsupported CDO tag "+typ)
   assert p+size<=len(z)
-  if n in focus and typ=="IntProperty":assert size==4;relevant.append((n,typ,index,struct.unpack_from("<i",z,p)[0],offset))
+  if n in focus and typ in ("IntProperty","FloatProperty"):assert size==4;relevant.append((n,typ,index,struct.unpack_from("<i" if typ=="IntProperty" else "<f",z,p)[0],offset))
+  if n in focus and typ=="ObjectProperty":
+   assert size==4;v=struct.unpack_from("<i",z,p)[0];rr=resolve(r[0],v) if v else None;relevant.append((n,typ,index,qualified(rr) if rr else None,offset))
   p+=size;count[typ]+=1
  assert p==len(z)
  return qualified(r),len(z),dict(sorted(count.items())),relevant,hashlib.sha256(z).hexdigest()
@@ -113,6 +115,31 @@ for n in ("XComStartupGameInfo","XComMainMenuGame"):
  assert baseline["MaxPlayers"][0]==16 and baseline["MaxPlayersAllowed"][0]==32 and "bUsingArbitration" not in baseline
 print("qualified distinct CDOs",len(cache),"tags",tagcount)
 engine=child((1,0),"GameInfo","Class")
+if "BroadcastHandlerClass" in focus:
+ for className in ("Actor","Info","GameInfo"):
+  r=child((1,0),className,"Class");src=sources[1]
+  own=[i for i,(o,n,cl) in src.ex.items() if o==r[1] and kind(1,i) and symbol(kind(1,i)[1]).endswith("Property")]
+  print("native class property count",className,len(own))
+  if className=="Info":assert not own
+ r=child((1,0),"BroadcastHandler","Class");line=[]
+ while r:line.append(qualified(r));r=sup(r)
+ assert line==["Engine.BroadcastHandler","Engine.Info","Engine.Actor","Core.Object"]
+ print("BroadcastHandler ancestry",line)
+ for name in ("BroadcastHandlerClass","BroadcastHandler"):
+  rr=sources[1].children[(engine[1],ansi(name))];assert len(rr)==1
+  b=sources[1].payload(rr[0]);ref=struct.unpack_from("<i",b,len(b)-4)[0]
+  assert qualified(resolve(1,ref))=="Engine.BroadcastHandler"
+  print("BroadcastHandler property constraint",name,"Engine.BroadcastHandler")
+ spawn=method(child((1,0),"Actor","Class"),"Spawn");src=sources[spawn[0]];body=src.payload(spawn[1]);data=struct.unpack_from("<i",body,44)[0];idx=struct.unpack_from("<H",body,48+data)[0]
+ assert idx==0
+ print("Spawn declared native index",idx)
+ init=method(engine,"InitGame");body=src.payload(init[1]);mem,data=struct.unpack_from("<ii",body,40);code=body[48:48+data];at=245
+ assert code[at]==0x0f and code[at+1]==1 and qualified(resolve(1,struct.unpack_from("<i",code,at+2)[0]))=="Engine.GameInfo.BroadcastHandler"
+ assert code[at+6]==0x1c and qualified(resolve(1,struct.unpack_from("<i",code,at+7)[0]))=="Engine.Actor.Spawn"
+ assert code[at+11]==1 and qualified(resolve(1,struct.unpack_from("<i",code,at+12)[0]))=="Engine.GameInfo.BroadcastHandlerClass"
+ assert list(code[at+16:at+23])==[0x4a]*7 and code[at+23]==0x16
+ print("actual Spawn envelope stored offsets",at,at+24,"one class input/seven empty", "InitGame script SHA256",hashlib.sha256(code).hexdigest())
+
 for n in sorted(focus):
  s=sources[1];r=s.children[(engine[1],ansi(n))];assert len(r)==1
  b=s.payload(r[0]);dim,flags=struct.unpack_from("<iQ",b,16)

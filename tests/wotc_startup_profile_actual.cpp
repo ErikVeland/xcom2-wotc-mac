@@ -92,14 +92,22 @@ int main(int argc,char** argv){
    if(k.second=="MaxSpectators")require(k.first=="Engine.GameInfo"&&v=="2","spectator config override");
    require(k.second!="MaxSpectatorsAllowed","spectator limit override");
   }
+  require(selected_ini(base,"Engine.GameInfo","GameDifficulty")=="+1.0"&&selected_ini(generated,"Engine.GameInfo","GameDifficulty")=="+1.0","difficulty config agreement");
+  for(auto* conf:{&base,&installed,&generated})for(auto& [k,v]:conf->selected)if(k.second=="GameDifficulty")require(k.first=="Engine.GameInfo"&&v=="+1.0","difficulty config override");
+  for(auto& f:extra.fields)if(f.name=="TimeLimit")require(f.flags==0x4000&&!f.value&&!f.layer,"TimeLimit must remain unknown");
+  for(auto* conf:{&base,&installed,&generated})for(auto& [k,v]:conf->selected)require(k.second!="TimeLimit","TimeLimit config now present");
+  for(auto& f:extra.fields)if(f.name=="GameDifficulty"){
+   require(f.value&&std::get<float>(*f.value)==1.0f&&f.tagOffset==104,"difficulty CDO disagreement");
+   std::cout<<"Q "<<name<<' '<<bindings.qualified(f.declaration)<<' '<<f.flags<<' '<<std::get<float>(*f.value)<<' '<<f.tagOffset<<'\n';
+  }
   for(auto& f:extra.fields)if(f.name=="MaxSpectators"||f.name=="MaxSpectatorsAllowed"){
    require(f.value&&std::get<int32_t>(*f.value)==(f.name=="MaxSpectators"?2:32),"spectator CDO disagreement");
    std::cout<<"Q "<<name<<' '<<bindings.qualified(f.declaration)<<' '<<f.flags<<' '<<std::get<int32_t>(*f.value)<<' '<<f.tagOffset<<'\n';
   }
-  for(auto fixture:{"","?MaxPlayers=24"}){
+  for(auto fixture:{"","?MaxPlayers=24?Difficulty=3?TimeLimit=15"}){
    auto options=std::make_shared<std::string>(fixture),error=std::make_shared<std::string>("unchanged");
    StartupArg args[]={{options,false},{error,true}};
-   auto res=StartupVm(bindings,true).run(*cls,std::nullopt,*init,args);
+   auto res=StartupVm(bindings,true,true).run(*cls,std::nullopt,*init,args);
    std::cout<<"I "<<name<<' '<<(fixture[0]?"nonempty":"empty")<<' '<<res.complete<<' '<<res.blocker<<'\n';
    for(auto& line:res.trace)std::cout<<"U "<<line<<'\n';
    require(!res.complete&&*error=="unchanged","unqualified complete InitGame or out mutation");

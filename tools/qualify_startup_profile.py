@@ -7,6 +7,7 @@ root,reader,decoder,generated,receipt=map(pathlib.Path,sys.argv[1:6])
 witnessed=len(sys.argv)==7
 if witnessed:
  assert hashlib.file_digest(open(sys.argv[6],"rb"),"sha256").hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
+ subprocess.run([sys.executable,str(pathlib.Path(__file__).with_name("qualify_constructor_defaults.py")),sys.argv[6]],check=True,stdout=subprocess.DEVNULL)
 profile='(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read* (subpath "/Users/veland") (subpath "/Volumes/Media") (subpath "/Volumes/Games/SteamLibrary"))'
 aliases=("core","engine","xcomgame")
 class Source:
@@ -92,10 +93,14 @@ try:
   assert [r for r in witness if r.startswith("V ")]==["V empty 1  value 16","V nonempty 1  value 24"]
   assert "T witnessed decimal cast" in witness and "T return Engine.GameInfo.GetKeyValue" in witness
   classes=("XComStartupGameInfo","XComMainMenuGame")
-  assert [r for r in witness if r.startswith("Q ")]==[f"Q {name} Engine.GameInfo.{field} {flags} {v} {tag}" for name in classes for field,flags,v,tag in (("MaxSpectators",278528,2,216),("MaxSpectatorsAllowed",0,32,244))]
-  gate="unqualified instance field kind: Engine.GameInfo.GameDifficulty in Engine.GameInfo.InitGame @101"
+  assert [r for r in witness if r.startswith("Q ")]==[f"Q {name} Engine.GameInfo.{field} {flags} {v} {tag}" for name in classes for field,flags,v,tag in (("GameDifficulty",278528,1,104),("MaxSpectators",278528,2,216),("MaxSpectatorsAllowed",0,32,244))]
+  gate="unconstructed GWorld: actual AActor::execSpawn -> UWorld::SpawnActor"
   assert [r for r in witness if r.startswith("I ")]==[f"I {name} {fixture} 0 {gate}" for name in classes for fixture in ("empty","nonempty")]
-  assert [r for r in witness if r.startswith("U provisional ")]==[f"U provisional declared CDO/config fixture assignment Engine.GameInfo.{field} = {v}" for name in classes for n in (16,24) for field,v in (("MaxPlayers",n),("MaxSpectators",2))]
+  assert [r for r in witness if r.startswith("U provisional declared ")]==[f"U provisional declared CDO/config fixture assignment Engine.GameInfo.{field} = {v}" for name in classes for n in (16,24) for field,v in (("MaxPlayers",n),("MaxSpectators",2),("GameDifficulty","1.000000" if n==16 else "3.000000"))]
+  assert witness.count("U declared GameSpeed option empty; skipped actual Engine.GameInfo.SetGameSpeed at exact branch target 265")==4
+  assert witness.count("U assignment dependency Engine.GameInfo.TimeLimit via GetIntOption and native Max index 250")==4
+  assert [r for r in witness if r.startswith("U provisional constructor-backed")]==[f"U provisional constructor-backed default fixture assignment Engine.GameInfo.TimeLimit = {n}" for name in classes for n in (0,15)]
+  assert witness.count("U resolved actual Actor.Spawn class Engine.BroadcastHandler, seven omitted arguments, CDO tag 508")==4
   assert witness[-1]=="P"
   print("\n".join(witness))
   pr.stdin.close();assert pr.wait(timeout=10)==0
