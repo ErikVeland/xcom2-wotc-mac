@@ -1065,3 +1065,11 @@ mask/light maps and original lighting, skeletal geometry/animation,
 full object world state and real activation of the camera/Matinee
 selection through startup script/sequence events, actual Scaleform/UI
 menu. No real runtime active main menu or playable native build.
+
+### Cooked material graph and dynamic source dependency gate
+
+Native ARM64 and Rosetta agree with an independent read-only source oracle:
+* XComShell: four local master materials, 287 serialized expression slots, 98 retained expression nodes, nine explicitly null output expressions, 62 dynamic component resource references, six distinct local skeletal mesh payload byte witnesses; 972f20b918591a925d5e91a55ea85de52aac9c4bfe50ef6642367e5c8d93c5cc.
+* XPACK_Shell_Intro: six local masters, 588 slots, 168 retained nodes, 16 explicitly null output expressions, 61 dynamic references, six distinct local skeletal mesh payload witnesses; e6eb18351d2f47efbfccde6ac2dfc70245fcfdedd9b900e7beed64b2a64d9e61.
+* Original cooked graphs are not full editor graphs. For example, Buildings_VP's DiffuseColor, SpecularColor, Roughness and Normal expression connections explicitly serialize zero. Props_SD likewise serializes null DiffuseColor/SpecularColor/Roughness/Cavity while retaining concrete Normal/EmissiveColor/OpacityMask parameter-node connections. Native trailing material bytes are retained opaque and fingerprinted. Do not reconstruct missing expressions or represent a neutral shader as the original. The installed PC D3D SM4 shader-cache package is the next candidate for exact compiled material semantics.
+* Named dynamic source links include SkeletalMesh, PhysicsAsset, AnimTreeTemplate and AnimSets. Exact signed references and full package/owner paths are validated, plus independently hashed bytes for local SkeletalMesh resources. This is source binding, not skeletal deserialization, skinning, animation playback, active camera selection, native scene publication or a playable menu. Original files untouched.
