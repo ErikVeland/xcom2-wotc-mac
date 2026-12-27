@@ -350,3 +350,38 @@ behavior cannot honestly be recovered from these package declarations alone.
 This narrows the original-native verification scope. No assumptions about
 case behavior, default search position, omitted substring count or arithmetic
 edge semantics were installed as verified native implementations.
+
+## Native declared inherited baseline and actual option AST/VM checkpoint
+After both Intel comparison runs were confirmed normally exited, sequential
+low-priority native ARM64 and translated x86_64 tests were run with no XCOM
+process, no gameplay launch and no heavy profiles.
+
+Original C++ inherited baseline reader now matches independent Python for the
+two real class chains. All CDO tag envelopes consumed to exact terminal;
+only Array/Struct contents remain explicitly opaque. Scalar field identities
+resolve uniquely through the actual superclass chain. The explicit 16/32
+CDO values and matching installed/generated config witnesses are proven.
+bUsingArbitration remains unknown and no actual object construction/config
+precedence is claimed.
+
+Original native option instruction-tree decoder verifies all four actual
+Engine methods, exact 403 stored / 567 expanded memory bytes, all 11
+top-level branch destinations, actual method/native call identities, and
+literal/optional argument counts. All nine native declarations have exact
+index and actual function flags/formal type/direction; no native behavior
+is installed. The typed VM executes actual GetIntOption -> ParseOption ->
+GrabOption on two explicit fixture inputs (empty and a MaxPlayers option).
+Both consistently stop before the first unverified native operation:
+Core.Object.Left, index 128, neither omitted nor guessed arguments.
+No accepted return value or input mutation is produced. ARM64 and Rosetta
+match the independent inspection receipt and exact physical-byte oracle,
+ordered witness SHA256 e057ecbcd5a32b6322688c02c09b52d7c520173393558c35bcb3b3e00c6fd83b.
+
+Both architectures also complete original synthetic typed true/false branches,
+integer return, out-string assignment/commit and rollback after a deliberately
+unimplemented native call. Refuse nested branch targets, malformed CDO
+terminal, duplicate selected config and config/CDO disagreement. This is
+real interpreter behavior in the bounded domain, not a simulated menu.
+The actual original native implementation bodies/optional defaults remain
+unqualified, and actual GameInfo instance construction and arbitration state
+must not be invented.

@@ -210,6 +210,6 @@ for methodname in ("GetIntOption","ParseOption","GrabOption","GetKeyValue"):
   else:raise ValueError("unsupported opcode "+hex(op))
  while p<len(z):expr()
  assert p==data and mem==memory and all(t in bounds and t in statement_bounds for t in targets)
- print("option method",qualified(r),"stored/memory",p,mem,"branches",len(targets),"token kinds",len(ops),"sha",hashlib.sha256(z).hexdigest(),"symbolic calls",calls,"formal layout",formal_layout(r),"call args/empty counts",call_shapes)
+ print("option method",qualified(r),"stored/memory",p,mem,"branches",len(targets),"tokens",sum(ops.values()),"statements",len(statement_bounds),"targets",targets,"token kinds",len(ops),"sha",hashlib.sha256(z).hexdigest(),"symbolic calls",calls,"formal layout",formal_layout(r),"call args/empty counts",call_shapes)
 for s in sources:s.f.close()
 print("PASS inspection-only actual baseline/config and option envelope; no runtime values inferred")
