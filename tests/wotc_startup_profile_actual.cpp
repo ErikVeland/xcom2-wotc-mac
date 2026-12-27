@@ -104,10 +104,10 @@ int main(int argc,char** argv){
    require(f.value&&std::get<int32_t>(*f.value)==(f.name=="MaxSpectators"?2:32),"spectator CDO disagreement");
    std::cout<<"Q "<<name<<' '<<bindings.qualified(f.declaration)<<' '<<f.flags<<' '<<std::get<int32_t>(*f.value)<<' '<<f.tagOffset<<'\n';
   }
-  for(auto fixture:{"","?MaxPlayers=24?Difficulty=3"}){
+  for(auto fixture:{"","?MaxPlayers=24?Difficulty=3?TimeLimit=15"}){
    auto options=std::make_shared<std::string>(fixture),error=std::make_shared<std::string>("unchanged");
    StartupArg args[]={{options,false},{error,true}};
-   auto res=StartupVm(bindings,true).run(*cls,std::nullopt,*init,args);
+   auto res=StartupVm(bindings,true,true).run(*cls,std::nullopt,*init,args);
    std::cout<<"I "<<name<<' '<<(fixture[0]?"nonempty":"empty")<<' '<<res.complete<<' '<<res.blocker<<'\n';
    for(auto& line:res.trace)std::cout<<"U "<<line<<'\n';
    require(!res.complete&&*error=="unchanged","unqualified complete InitGame or out mutation");

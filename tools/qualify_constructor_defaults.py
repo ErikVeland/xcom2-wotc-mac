@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Pinned installed export trie and normal constructor/default-copy proof.
+No installed code execution, generated actor, or original binary modification."""
+import hashlib,mmap,struct,sys
+binary=sys.argv[1]
+ranges={
+"14e82c:14e83c":"688abafa0b135f7c56369906d2c49acb5e7842477274c876479811e0ba051d15",
+"14e8cf:14e8fe":"5c46f1040f28f9616ce7d286ed9c9711a79713be89b1d61e34739a18990b35e9",
+"14e9a8:14e9be":"462080f1a28844400b75fb094aba7a4d5a199e227d59db81418d33683bf9b00b",
+"13869b:1386b4":"e458bc8f0e2db43d40fa340e6c803a37ec152adbb5af4c5dc2c02a791bc413cf",
+"11d3346:11d33c4":"dba9a60b661221b713e222fc27268dcc5da7e0a68fa02932bd98fa03b8897eb9",
+"ec2460:ec24bd":"652cf48db76fea87e4f1a0bdf1c467a08639a9a005c4bccdc4551007ddd6bb9a",
+"ec0937:ec0980":"96501048906f3a2af0eb13a48e8d72595e2abab29afe8875a66916f239e94fac",
+"ecd5c9:ecd61c":"be8f197f629a296f87693a5d41c2cbfd1547e3dc63872d1285d11b38c8d99641",
+"1270f0:127100":"f1697e72379387b75e19adf2c9a46a314c563bd21d472ed7990c2299d3715d52",
+"ec09a0:ec0a00":"0444d41d9c17deb56d3f165c3249f95f5b09fc4c0eee53eae0bdcda98aa4c84d",
+"7e9070:7e90d0":"a15d6ba05514f07775d73003d5e538ec7412d5dd979f8a6a34eecfd6e11fb3cd",
+"7e8dd0:7e8e30":"497267071f1f66b828ca751345f9af723d6081cbfdde31ddddf4c1007fb07e81",
+"feaf0:feb00":"73541726a60070b66b1f9c8d4c658f7132820422f03049c13e6fa17d6a75ef77",
+"fff537:fff59f":"e7a8282f8b9e080ba8bbd394baec7e977fd169f621d04e853962c58ec647b3b4",
+"1283cf:1283e0":"1b8122ea0bfa147eef4082afbff3520b8d4d1aad771746654ed2a733464f84e6",
+"b5b428:b5b436":"6cc2133e506f348af76094cf0a8547e9ff1423e876a5609fc0262bd06966660c"}
+expected={
+"__ZN7UObject20StaticAllocateObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_S2_P22FObjectInstancingGraph":0x10014cd70,
+"__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph":0x100128360,
+"__ZN7UObject14InitPropertiesEPhiP6UClassS0_iPS_S3_P22FObjectInstancingGraph":0x100138610,
+"__ZN6UClass16GetDefaultObjectEj":0x1011d3300,
+"__ZN7UObjectC2Ev":0x1001270f0,
+"__ZN7UObject33InitializeIntrinsicPropertyValuesEv":0x1000feaf0,
+"__ZN9AGameInfo19InternalConstructorEPv":0x100ec09a0,
+"__ZN13AXComGameInfo19InternalConstructorEPv":0x1007e9070,
+"__ZN31AXComMainMenuGameInfoNativeBase19InternalConstructorEPv":0x1007e8dd0,
+"__ZN9AGameInfo30GetPrivateStaticClassAGameInfoEPKDs":0x100ec08e0,
+"__ZN5AInfo26GetPrivateStaticClassAInfoEPKDs":0x100ec2420,
+"__ZN6AActor9execSpawnER6FFramePv":0x100fff1f0,
+"__ZN6UWorld10SpawnActorEP6UClass5FNameRK13Feral_FVectorRK8FRotatorP6AActorjjSA_P5APawnjP6ULevel5ETeam":0x1000677e0,
+"_GWorld":0x1035f2d20}
+with open(binary,"rb") as f:
+ m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
+ assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
+ for r,h in ranges.items():
+  a,b=map(lambda x:int(x,16),r.split(":"));assert hashlib.sha256(m[a:b]).hexdigest()==h
+ # Independently parse bounded dyld export trie, not nlist symbol heuristics.
+ _,_,_,_,n,sz,*_=struct.unpack_from("<8I",m,0);p=32;export=None;symtab=None;indirect=None;stubs=None
+ for _ in range(n):
+  c,s=struct.unpack_from("<II",m,p);assert s>=8 and p+s<=32+sz
+  if c==0x80000022:export=struct.unpack_from("<12I",m,p)[-2:]
+  if c==2:symtab=struct.unpack_from("<6I",m,p)[2:]
+  if c==0xb:indirect=struct.unpack_from("<20I",m,p)[14:16]
+  if c==0x19:
+   _,_,seg,vm,vms,fileoff,filesize,_,_,ns,_=struct.unpack_from("<II16sQQQQIIII",m,p)
+   for i in range(ns):
+    sec=struct.unpack_from("<16s16sQQIIIIIIII",m,p+72+80*i)
+    if sec[0].rstrip(b"\0")==b"__stubs":stubs=sec
+
+  p+=s
+ assert export and symtab and indirect and stubs
+ def stub_name(address):
+  addr,extent=stubs[2:4];first,width=stubs[9:11];assert width>0 and addr<=address<addr+extent and (address-addr)%width==0
+  i=first+(address-addr)//width;assert i<indirect[1]
+  sym=struct.unpack_from("<I",m,indirect[0]+i*4)[0];assert sym<symtab[1]
+  stringIndex=struct.unpack_from("<I",m,symtab[0]+sym*16)[0];assert stringIndex<symtab[3]
+  start=symtab[2]+stringIndex;stop=m.find(b"\0",start,symtab[2]+symtab[3]);assert stop>=start
+  return m[start:stop].decode("ascii")
+ assert stub_name(0x10243dcd6)=="___bzero" and stub_name(0x10243ea98)=="_memcpy"
+ off,size=export;end=off+size
+ def uleb(p):
+  v=0
+  for shift in range(0,64,7):
+   assert off<=p<end;x=m[p];p+=1;v|=(x&127)<<shift
+   if not x&128:return v,p
+  raise ValueError("trie ULEB cap")
+ found={}
+ # Follow only prefixes of requested names, with cycle/size controls.
+ todo=[(off,"",frozenset())]
+ while todo:
+  p,name,parents=todo.pop();assert p not in parents and len(parents)<200;node=p
+  length,p=uleb(p);term=p;assert term+length<end
+  if length and name in expected:
+   flags,q=uleb(term);assert flags&0x1b==0;address,q=uleb(q);assert q<=term+length
+   found[name]=0x100000000+address
+  p=term+length;children=m[p];p+=1
+  for _ in range(children):
+   stop=m.find(b"\0",p,end);assert p<stop
+   edge=m[p:stop].decode("ascii");child,p=uleb(stop+1);full=name+edge
+   if any(k.startswith(full) for k in expected):todo.append((off+child,full,parents|{node}))
+ assert found==expected,(set(expected)-set(found),found)
+ assert m[0x29f2080:0x29f2094].decode("utf-16le")=="TimeLimit\0"
+ # Size literals are native static class constructor arguments.
+ assert struct.unpack_from("<I",m,0xec24ac)[0]==0x288
+ assert struct.unpack_from("<I",m,0xec096c)[0]==0x4d0
+ # The field offset comes from both reads in the actual replication routine.
+ assert struct.unpack_from("<I",m,0xecd611)[0]==0x2a4
+ assert struct.unpack_from("<I",m,0xecd618)[0]==0x2a4
+ def call(p):
+  assert m[p]==0xe8;return 0x100000000+p+5+struct.unpack_from("<i",m,p+1)[0]
+ assert call(0x14e837)==0x10243dcd6 # ___bzero stub
+ assert call(0x1386af)==0x10243ea98 # _memcpy stub
+ assert call(0x14e9b9)==expected["__ZN7UObject14InitPropertiesEPhiP6UClassS0_iPS_S3_P22FObjectInstancingGraph"]
+ assert call(0xfff59a)==expected["__ZN6UWorld10SpawnActorEP6UClass5FNameRK13Feral_FVectorRK8FRotatorP6AActorjjSA_P5APawnjP6ULevel5ETeam"]
+ print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/Spawn ranges; TimeLimit offset 0x2a4 outside parent 0x288 inside 0x4d0")

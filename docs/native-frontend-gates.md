@@ -541,3 +541,67 @@ Both architectures produce identical, strictly asserted trace SHA256
 Transactional option VM synthetic regression tests pass on each. The
 declared fixture assignments do not mutate external out values or
 construct live UObject instances. Installed game files remain read-only.
+
+### Constructor-backed TimeLimit and genuine Spawn world-state gate
+
+The installed executable's dyld export trie contains full routine symbols
+not present in ordinary nlist output. Independent bounded trie traversal
+verifies 14 exact symbols and 16 pinned instruction ranges, including:
+UObject::StaticAllocateObject (0x10014cd70),
+StaticConstructObject (0x100128360), InitProperties (0x100138610),
+UClass::GetDefaultObject (0x1011d3300), native GameInfo-family constructors,
+AActor::execSpawn (0x100fff1f0), UWorld::SpawnActor (0x1000677e0),
+and the actual _GWorld variable (0x1035f2d20).
+
+For the ordinary class-default construction path, StaticAllocateObject
+zeroes the complete class-sized object buffer via imported ___bzero.
+Its CDO branch selects the parent class/archetype size; InitProperties
+copies parent/default bytes from offset 0x60 for the supplied default
+extent via imported _memcpy. Both import identities are independently
+resolved from the indirect-symbol table. UClass::GetDefaultObject
+recursively obtains the superclass object and passes that archetype into
+StaticConstructObject. The native class registration size literals are
+AInfo 0x288 and AGameInfo 0x4d0. The actual replication routine binds
+the UTF-16 name TimeLimit and compares its native word at offset 0x2a4
+on both objects. Engine.Info has no serialized own properties (independent
+package inspection). The new GameInfo TimeLimit word lies outside the
+AInfo copied prefix and inside its own zero-filled allocation. The pinned
+UObject base constructor, AGameInfo, AXComGameInfo and
+AXComMainMenuGameInfoNativeBase constructor bodies do not write that word;
+the intrinsic property-values initialization routine is empty. All actual
+inherited CDO and selected config layers omit TimeLimit. Thus the
+ordinary constructed-default fixture admits TimeLimit=0, separately
+from declared scalar tags. Arbitrary live actors, alternate archetypes,
+unknown native callbacks and runtime state are not qualified.
+
+Both real startup class chains now execute the actual
+Max(0,GetIntOption(...,"TimeLimit",TimeLimit)) assignment, yielding 0
+for the empty fixture and 15 for the explicit
+?MaxPlayers=24?Difficulty=3?TimeLimit=15 fixture. The native Max result
+tail and declaration are independently pinned. The fixture is opt-in
+and requires the constructor evidence tool; failure does not invent
+a live UObject or commit external out values.
+
+The immediate real next assignment is stored bytes 245..269 of installed
+Engine.GameInfo.InitGame (1633 stored / 2281 memory bytes, script hash
+b7158b5a6e4f6891c43e88bb9b6f3058a81e432be270669540c94b9e937b7e4f):
+BroadcastHandler = Spawn(BroadcastHandlerClass, seven omitted args).
+Independent CDO inspection resolves BroadcastHandlerClass to
+Engine.BroadcastHandler at inherited tag offset 508; destination
+ObjectProperty and source ClassProperty constrain the same real class.
+The actual class ancestry is Engine.BroadcastHandler -> Engine.Info ->
+Engine.Actor -> Core.Object. Native Spawn has index zero (name-bound);
+all eight parameter and ReturnValue metadata records are checked.
+Its installed wrapper dereferences real _GWorld and directly invokes
+UWorld::SpawnActor. No null, synthetic or provisional actor is returned.
+The first remaining runtime gate is the actual GWorld/UWorld construction,
+world-owned level/actor setup and real SpawnActor behavior. This is not a
+completed InitGame, actual live menu, or graphical demonstration.
+
+Strict ARM64 and Rosetta runs match exactly: witness SHA256
+d4309f753e99a24e2a30727597fe0e0488311bb00c87a5e549187a531210858e.
+The inspect_startup_inherited.py optional additional field arguments
+GameDifficulty TimeLimit MaxSpectators MaxSpectatorsAllowed
+BroadcastHandlerClass BroadcastHandler reproduce the independent CDO and
+first Spawn operand witness. All installed files remain read-only; no
+original executable or proprietary code bytes are saved here.

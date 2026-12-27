@@ -20,6 +20,7 @@ class StartupVm{
  std::optional<ScriptRef> state_;
  size_t steps_=0;
  bool declaredFixture_=false;
+ bool constructorWitness_=false;
  std::map<ScriptRef,DeclaredScalar,ScriptRefLess> declaredFields_;
  struct Frame{std::map<int32_t,StartupArg> locals;};
  static uint64_t flags(std::span<const uint8_t> b,const std::string& kind){
@@ -190,6 +191,47 @@ class StartupVm{
       declaredFields_[destination]=assigned;result_.trace.push_back("provisional declared CDO/config fixture assignment "+bindings_.qualified(destination)+" = "+std::to_string(assigned));
       continue;
      }
+     if(constructorWitness_&&bindings_.is_kind(destination,"ObjectProperty")){
+      require(bindings_.qualified(destination)=="Engine.GameInfo.BroadcastHandler"&&byte()==0x1c,"unqualified object assignment");
+      auto spawn=bindings_.resolve(method.source,object());require(spawn&&bindings_.qualified(*spawn)=="Engine.Actor.Spawn","exact Spawn target");
+      auto spawnField=read_frontend_field(bindings_.package(spawn->source).meta,spawn->object,bindings_.payload(*spawn));
+      require(spawnField.nativeToken==0&&(spawnField.funcFlags&0x400),"Spawn name-bound native declaration");
+      auto src=instance("ClassProperty");require(bindings_.qualified(src)=="Engine.GameInfo.BroadcastHandlerClass","Spawn class field");
+      for(int i=0;i<7;++i)require(byte()==0x4a,"Spawn omitted argument structure");
+      require(byte()==0x16,"Spawn call terminator");
+      const std::string expectedKinds[]={"ClassProperty","ObjectProperty","NameProperty","StructProperty","StructProperty","ObjectProperty","BoolProperty","ByteProperty","ObjectProperty"};
+      const uint32_t expectedSizes[]={56,52,48,52,52,52,48,52,52};
+      const uint64_t expectedFlags[]={0x80,0x90,0x90,0x90,0x90,0x90,0x90,0x90,0xd80};
+      auto& sm=bindings_.package(spawn->source).meta;auto formal=spawnField.children;
+      for(size_t i=0;i<9;++i){
+       require(formal>0,"Spawn formal extent");auto bytes=bindings_.payload({spawn->source,formal});
+       require(object_name(sm,sm.object(formal).cls)==expectedKinds[i]&&bytes.size()==expectedSizes[i],"Spawn formal type/size");
+       Cursor fc{bytes,16};require(fc.u32()==1,"Spawn formal scalar");uint64_t lo=fc.u32(),hi=fc.u32();
+       require((lo|(hi<<32))==expectedFlags[i],"Spawn formal flags");
+       formal=read_frontend_field(sm,formal,bytes).next;
+      }
+      require(formal==0,"Spawn formal chain end");
+      auto desired=bindings_.root_class(1,"BroadcastHandler"),actor=bindings_.root_class(1,"Actor");
+      require(desired&&actor&&ancestor(*actor,*desired,"Class"),"Spawn actual class ancestry");
+      auto targetBytes=bindings_.payload(destination),classBytes=bindings_.payload(src);
+      require(targetBytes.size()==52&&classBytes.size()==56,"Spawn property profile");
+      Cursor targetCursor{targetBytes,48},classCursor{classBytes,52};
+      require(bindings_.resolve(destination.source,targetCursor.i32())==desired&&bindings_.resolve(src.source,classCursor.i32())==desired,"Spawn property class compatibility");
+      auto inherited=inherited_baseline(bindings_,cls_,true);
+      std::optional<ScriptRef> chosen;uint32_t chosenTag=0;
+      for(auto layer:inherited.lineage){
+       const auto& lm=bindings_.package(layer.source).meta;
+       auto cdo=class_default_ref(lm,layer.object,bindings_.payload(layer));auto bytes=bindings_.payload({layer.source,cdo});
+       for(auto tag:read_cdo_envelopes(lm,cdo,bytes)){
+        if(ascii_name(lm,tag.name)!="BroadcastHandlerClass")continue;
+        require(ascii_name(lm,tag.type)=="ObjectProperty"&&!tag.arrayIndex&&tag.valueSize==4,"Spawn CDO class tag");
+        Cursor value{bytes,tag.valueOffset};chosen=bindings_.resolve(layer.source,value.i32());chosenTag=tag.tagOffset;
+       }
+      }
+      require(chosen==desired&&chosenTag==508,"actual BroadcastHandlerClass CDO value");
+      result_.trace.push_back("resolved actual Actor.Spawn class Engine.BroadcastHandler, seven omitted arguments, CDO tag 508");
+      throw std::runtime_error("unconstructed GWorld: actual AActor::execSpawn -> UWorld::SpawnActor");
+     }
      require(bindings_.is_kind(destination,"IntProperty"),"unqualified instance assignment property");
      if(declaredFixture_&&bindings_.qualified(destination)=="Engine.GameInfo.TimeLimit"){
       require(byte()==0xfa&&byte()==0x25&&byte()==0x1b,"TimeLimit Max/get option structure");
@@ -205,7 +247,26 @@ class StartupVm{
       const std::string ints[]={"IntProperty","IntProperty"};signature(*max,ints,true);
       require(!declaredFields_.contains(destination),"TimeLimit now has declared value; qualification must advance");
       result_.trace.push_back("assignment dependency "+bindings_.qualified(destination)+" via GetIntOption and native Max index 250");
-      throw std::runtime_error("unconstructed TimeLimit fallback: no declared CDO/config value");
+      if(!constructorWitness_)throw std::runtime_error("unconstructed TimeLimit fallback: no declared CDO/config value");
+      // The verified normal class-allocation/default-copy fixture gives zero
+      // at the native GameInfo word 0x2a4, beyond AInfo's 0x288 prefix.
+      // No assumption about a live actor or arbitrary archetype is made.
+      auto engine=bindings_.root_class(1,"GameInfo");require(engine.has_value(),"declared option owner");
+      std::set<ScriptRef,ScriptRefLess> accepted;
+      for(auto name:{"GetIntOption","ParseOption","GrabOption","GetKeyValue"}){
+       auto r=bindings_.method(*engine,std::nullopt,ExactName::ansi(name));require(r.has_value(),"declared option closure");accepted.insert(*r);
+      }
+      auto options=std::make_shared<OptionCell>(OptionCell{OptionType::string,OptionValue(*arg.cell)});
+      auto search=std::make_shared<OptionCell>(OptionCell{OptionType::string,OptionValue(key)});
+      auto fallback=std::make_shared<OptionCell>(OptionCell{OptionType::integer,OptionValue(int32_t(0))});
+      OptionArgument arguments[]={{options,false},{search,false},{fallback,false}};
+      auto res=OptionVm(bindings_,std::move(accepted),actual_option_native_declarations(bindings_),true).run(cls_,*option,arguments);
+      for(auto& line:res.trace)result_.trace.push_back("option "+line);
+      if(!(res.complete&&res.value&&std::holds_alternative<int32_t>(*res.value)))throw std::runtime_error("TimeLimit option execution: "+res.blocker);
+      auto assigned=std::max(int32_t(0),std::get<int32_t>(*res.value));
+      declaredFields_[destination]=assigned;
+      result_.trace.push_back("provisional constructor-backed default fixture assignment Engine.GameInfo.TimeLimit = "+std::to_string(assigned));
+      continue;
      }
      require(byte()==0xfb,"unqualified instance assignment expression");
      auto core=bindings_.root_class(0,"Object");require(core.has_value(),"Core.Object class");
@@ -291,7 +352,7 @@ class StartupVm{
   throw std::runtime_error("missing qualified terminal instruction: "+path);
  }
 public:
- explicit StartupVm(const ScriptBindings& bindings,bool declaredFixture=false):bindings_(bindings),declaredFixture_(declaredFixture){}
+ explicit StartupVm(const ScriptBindings& bindings,bool declaredFixture=false,bool constructorWitness=false):bindings_(bindings),declaredFixture_(declaredFixture),constructorWitness_(constructorWitness){}
  StartupVmResult run(ScriptRef cls,std::optional<ScriptRef> state,ScriptRef entry,std::span<const StartupArg> args){
   result_={};steps_=0;cls_=cls;state_=state;
   try{
