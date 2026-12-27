@@ -1375,3 +1375,45 @@ execute that original script and its actual sequence context rather
 than substituting a remote event shortcut. Reproduce with
 tests/wotc_shell_latent_actual.cpp and tools/inspect_shell_latent.py.
 123 exact symbols and 145 pinned ranges qualify native behavior.
+
+### Actual WorldInfo environment manager construction statement and setter
+
+Actual XComShell cooked world 12938, PersistentLevel 4014 and WorldInfo
+12939 supply the source identity and parent binding. Engine.WorldInfo's
+original PreBeginPlay #12710 (826 stored bytes) contains at offset 713
+the actual assignment MyLocalEnvMapManager = Spawn(
+class'X2LocalEnvMapManager', self, six omitted arguments). The final
+function is Engine.Actor.Spawn #398. Actual manager class #26621,
+CDO #26622, and WorldInfo property declaration agree on class identity.
+Original manager constructor/class size registration and Boolean equality
+and conditional native branches are pinned. The source-backed candidate
+retains the world/level/owner IDs and actual reflected class/CDO fields.
+Independent source/default walk confirms initial bEnableCaptures=false,
+bDoneWithInitialCaptures=false on the declared constructor path.
+
+The complete original SetEnableCaptures #26617 script, 36 stored/52
+runtime bytes, executes on the reflected two-field candidate: assign
+bEnableCaptures to argument, compare the actual argument to true via
+native index 242 (EqualEqual_BoolBool), conditionally clear
+bDoneWithInitialCaptures, return. All four input combinations independently
+pass native ARM64, including false preserving an already-completed
+capture and true clearing it. This is not a shortcut or assumed toggle.
+No candidate is inserted into a live global world: original SpawnActor
+class checks, collision, ownership, actor callbacks and earlier
+PreBeginPlay lifecycle remain unqualified. The actual native manager
+class constructors proof is now 128 exact symbols/150 pinned ranges.
+
+Actual XComShell CDO explicitly selects XComShellController,
+XComShellGRI and XComShellHUD. Actual Engine.Actor.GetALocalPlayerController
+scans the engine local-player array in index order and returns the first
+non-null player controller pointer, not any world controller. This
+requires real ULocalPlayer::SpawnPlayActor -> UWorld::SpawnPlayActor /
+login state; no fabricated player inserted. XComGameReplicationInfo
+DoRemoteEvent gets that controller, guards on non-null and then calls
+actual Engine.PlayerController.RemoteEvent; latter calls
+InternalRemoteEvent which locates the actual Sequence, queries remote
+events, checks event name and invokes CheckActivate. All these still
+require the world/sequence and actor runtime activation path. No
+ShellMenuReady event has been dispatched and no interactive menu is
+claimed. Reproduce via tests/wotc_shell_environment_actual.cpp and
+tools/inspect_shell_environment.py using actual installed local files.

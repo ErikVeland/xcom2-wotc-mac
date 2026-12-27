@@ -177,6 +177,18 @@ expected.update({
 "__ZN6AActor9execSleepER6FFramePv":0x100557910,
 "__ZN6AActor13execPollSleepER6FFramePv":0x100ffc4c0,
 "__ZN6AActor12ProcessStateEf":0x101009bf0})
+ranges.update({
+"1d01f0:1d0299":"880eaf720ff25b5bbebd186d13bf88a9330ea8b1c7ea0cd47c1cf4242fcfe780",
+"1d02b0:1d02d9":"0ca613583c7fb2d25e002f114fa45efc0edbcb7ac1449419ec021935fadc3c02",
+"b5e030:b5e049":"c95103406f317409e07a71d682ab4e908091caea427894f90410b95a2aa80635",
+"b72055:b7209c":"bf750f6c3216e8e83841281674c19d70cdb35450b7ec61fe28ef1c2817db96ec",
+"1004aa0:1004b8f":"7154b40357346b681fff1c39508b04cbcf69cb962a2f02fe7abcf058244c79db"})
+expected.update({
+"__ZN21AX2LocalEnvMapManager42GetPrivateStaticClassAX2LocalEnvMapManagerEPKDs":0x1001d01f0,
+"__ZN21AX2LocalEnvMapManager19InternalConstructorEPv":0x1001d02b0,
+"__ZN7UObject23execEqualEqual_BoolBoolER6FFramePv":0x100b5df40,
+"__ZN7UObject13execJumpIfNotER6FFramePv":0x100b72000,
+"__ZN6AActor25GetALocalPlayerControllerEv":0x101004aa0})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
