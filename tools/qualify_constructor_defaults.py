@@ -102,6 +102,21 @@ ranges.update({'ede970:ede9a0': '5b44242d12a51daa9a6977ab39a2fac01a3b6ac10b65cc5
 expected.update({"__ZN6AActor24UpdateComponentsInternalEj":0x100ede970,"__ZN15UActorComponent15UpdateComponentEP15FSceneInterfaceP6AActorRK7FMatrixj":0x100edeb20,"__ZN19UPrimitiveComponent16SetParentToWorldERK7FMatrix":0x1004d7b50,"__ZN19UPrimitiveComponent21SetTransformedToWorldEv":0x1004da6b0,"__ZN11FGlobalMathC1Ev":0x100b93c90,"_GMath":0x1035d5b10,"__ZN6AActor19InternalConstructorEPv":0x100ebe590,"__ZN20AStaticMeshActorBase19InternalConstructorEPv":0x1006cf030,"__ZN16AStaticMeshActor19InternalConstructorEPv":0x1006cf200,"__ZN15AXComLevelActor19InternalConstructorEPv":0x1012717c0,"__ZN19UPrimitiveComponent19InternalConstructorEPv":0x1004d3b60,"__ZN20UStaticMeshComponent19InternalConstructorEPv":0x1004d4180})
 ranges.update({'6e1d70:6e1e2f': '36a93ec96e3c555b5aca0371ece82540738ee046d7c85cb998d6ce16a4404645', 'df6ef0:df6fed': '9dbbe6bbe1d727a215007850008c87276c163d4188e9a6a6e3375fa51c9c6b79', '248490:248500': 'b0438de3b9a1d47b938757288bfa9d82528f196f4064ec00de67008f757b4b0a', '2483f0:24848c': 'd4f93c4eb7d7f7b03fce3f1b0dc2c29d01d1ef16c068a7fa4e1c28b4fa19d17a', '248140:248220': '9928b6b9701ed27f42bcf4c8854e811913208d6361f0a0db8416eaf9fc857b17', '6d8d00:6d8e0c': '15f4c5d17dc30ec70abd71bdd4830a791c2154ebe5164b0b50c700435a48e8e1', 'b95b30:b95b67': '8832f62517b7fcb14b411161d50da7d6cf3e3968a94c08e77a77415542860c60', '8644c0:864500': '03f7d2e99fc6a08fbcf09d24027b18401733d4f0cbca3cd3df66a6bfc9897743', '8810d0:881187': '0423945cf9565d813ee535b1f2b641b6d043aeaa98cae57ec1ceb65f5c3ebbb9', '8805b0:8806b0': 'da293a31e7bf035cbb01ce1b3937ffd61bdb1f0e59226dd8c0e11d6fb8ab9c86', '875b10:875bb0': '152cf90b7362ec13d6265c49e057f7ed98e263f06dbc66070c6ad77585b0768a'})
 expected.update({"__ZNK20UStaticMeshComponent11GetMaterialEii":0x1006e1d70,"__ZN25UMaterialInstanceConstant24GetTextureParameterValueE5FNameRP8UTexture":0x100df6ef0,"__ZN10UTexture2D9SerializeER8FArchive":0x100248490,"__ZN16FTexture2DMipMap9SerializeER8FArchiveP7UObjecti":0x100248140,"__ZN16FUntypedBulkData9SerializeER8FArchiveP7UObjecti":0x1011ee480,"__ZN21FStaticMeshRenderData18SetupVertexFactoryER19FLocalVertexFactoryP11UStaticMeshP18FColorVertexBufferP15FUVVertexBufferP20FTangentVertexBuffer":0x1006d8a70,"__ZN8FRotator13MakeFromEulerERK13Feral_FVector":0x100b95b30,"__ZN16UInterpTrackMove19InternalConstructorEPv":0x1008644c0,"__ZN16UInterpTrackMove15GetMoveRefFrameEP20UInterpTrackInstMove":0x1008810d0,"__ZN16UInterpTrackMove21GetKeyTransformAtTimeEP16UInterpTrackInstfR13Feral_FVectorR8FRotator":0x1008805b0,"__ZN20UInterpTrackDirector18GetViewedGroupNameEfRfS0_":0x100875b10})
+expected.update({
+ "__ZN13USkeletalMesh9SerializeER8FArchive":0x100699f30,
+ "__ZN15FStaticLODModel9SerializeER8FArchiveP7UObjecti":0x100695290,
+ "__ZlsR8FArchiveR25FSkeletalMeshVertexBuffer":0x100691ea0,
+ "__ZN25FSkeletalMeshVertexBuffer9SetVertexEjRK15FSoftSkinVertex":0x100694150
+})
+ranges.update({
+"699f30:69a07f":"4b102ca091280101668fbbaa6653357924d947d728027c30107562185e46df7d",
+"69ae80:69b0d0":"9e3894a59b9a43d606def71008b811f7a0c18dc5ce1633a04d268b8fb7aaeeaf",
+"69b0d0:69b340":"b657d2eacea4f1567743c660f0210d9b134709f6af22cbcfd38ec4cbf658ea17",
+"695290:695653":"3f6eb05d0756c29cebbe60fc8f99465de0b86747b255a958852aa2ad770d1585",
+"695120:695288":"faa6a4e18d725190255aa39ac3bb29a447cc849670e884464b2c78a6dc715ef6",
+"6eb4a0:6eb65c":"a1eac8d766a6e196a29350351b58f8da8582100b526a959f1efb8fd13662dbb0",
+"694150:69430c":"c30ffd37e9439dca920017d82dd7f1def7f7522926c4fb9dc02f1cbd4f6afbfa",
+"691ea0:6921f6":"cacb2fa06e567bdc1218ae54459bc06d25c0f20ecb90ca4077e2d3c93621fa9d"})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -199,4 +214,7 @@ with open(binary,"rb") as f:
  assert call(0x2484b4)==expected["__ZN16FUntypedBulkData9SerializeER8FArchiveP7UObjecti"] and call(0x248150)==expected["__ZN16FUntypedBulkData9SerializeER8FArchiveP7UObjecti"]
  assert call(0x2484dc)==0x100248220 and call(0x248436)==expected["__ZN16FTexture2DMipMap9SerializeER8FArchiveP7UObjecti"]
  assert struct.unpack_from("<f",m,0x27d6770)[0]==182.04444885253906
+ assert call(0x69a07a)==0x10069b0d0 and call(0x69b2e4)==expected["__ZN15FStaticLODModel9SerializeER8FArchiveP7UObjecti"]
+ assert call(0x6952bc)==0x100695120 and call(0x695cfd)==0x1006eb4a0
+ assert call(0x6955f7)==expected["__ZlsR8FArchiveR25FSkeletalMeshVertexBuffer"]
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")
