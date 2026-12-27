@@ -2,6 +2,7 @@
 #include "../src/wotc_startup_baseline.hpp"
 #include "../src/wotc_option_program.hpp"
 #include "../src/wotc_option_vm.hpp"
+#include "../src/wotc_startup_vm.hpp"
 #include <iostream>
 using namespace xcom_native;
 StartupIniEvidence ini(const char* path,const char* label){
@@ -10,7 +11,8 @@ StartupIniEvidence ini(const char* path,const char* label){
  return startup_ini_evidence(label,std::string_view(reinterpret_cast<const char*>(b.data()),b.size()));
 }
 int main(int argc,char** argv){
- if(argc!=7)return 1;
+ if(argc!=7&&argc!=8)return 1;
+ bool witnessed=argc==8&&std::string_view(argv[7])=="witnessed";
  try{
  std::vector<std::unique_ptr<LogicalReader>> readers;std::vector<ScriptPackage> sources;
  const char* aliases[]={"Core","Engine","XComGame"};
@@ -70,15 +72,38 @@ int main(int argc,char** argv){
   };
   for(auto& n:program.statements)print(print,n);
  }
- require(entry.has_value(),"option entry");OptionVm vm(bindings,std::move(accepted),native);
+ require(entry.has_value(),"option entry");OptionVm vm(bindings,std::move(accepted),native,witnessed);
  for(auto fixture:{"","?MaxPlayers=24"}){
   auto options=std::make_shared<OptionCell>(OptionCell{OptionType::string,OptionValue(std::string(fixture))});
   auto key=std::make_shared<OptionCell>(OptionCell{OptionType::string,OptionValue(std::string("MaxPlayers"))});
   auto current=std::make_shared<OptionCell>(OptionCell{OptionType::integer,OptionValue(int32_t(16))});
   OptionArgument args[]={{options,false},{key,false},{current,false}};auto res=vm.run(*engine,*entry,args);
-  std::cout<<"V "<<(fixture[0]?"nonempty":"empty")<<' '<<res.complete<<' '<<res.blocker<<'\n';
+  std::cout<<"V "<<(fixture[0]?"nonempty":"empty")<<' '<<res.complete<<' '<<res.blocker;
+  if(res.value&&std::holds_alternative<int32_t>(*res.value))std::cout<<" value "<<std::get<int32_t>(*res.value);std::cout<<'\n';
   for(auto& line:res.trace)std::cout<<"T "<<line<<'\n';
-  require(!res.complete&&!res.value&&std::get<std::string>(*options->value)==fixture&&std::get<int32_t>(*current->value)==16,"option VM unqualified result or mutation");
+  require((witnessed||(!res.complete&&!res.value))&&std::get<std::string>(*options->value)==fixture&&std::get<int32_t>(*current->value)==16,"option VM unqualified result or mutation");
+ }
+ if(witnessed)for(auto name:{"XComStartupGameInfo","XComMainMenuGame"}){
+  auto cls=bindings.root_class(2,name);require(cls.has_value(),"fixture class");
+  auto init=bindings.child(*cls,ExactName::ansi("InitGame"),"Function");require(init.has_value(),"fixture function");
+  auto extra=inherited_baseline(bindings,*cls,true);
+  require(selected_ini(base,"Engine.GameInfo","MaxSpectators")=="2"&&selected_ini(generated,"Engine.GameInfo","MaxSpectators")=="2","spectator config agreement");
+  for(auto* conf:{&base,&installed,&generated})for(auto& [k,v]:conf->selected){
+   if(k.second=="MaxSpectators")require(k.first=="Engine.GameInfo"&&v=="2","spectator config override");
+   require(k.second!="MaxSpectatorsAllowed","spectator limit override");
+  }
+  for(auto& f:extra.fields)if(f.name=="MaxSpectators"||f.name=="MaxSpectatorsAllowed"){
+   require(f.value&&std::get<int32_t>(*f.value)==(f.name=="MaxSpectators"?2:32),"spectator CDO disagreement");
+   std::cout<<"Q "<<name<<' '<<bindings.qualified(f.declaration)<<' '<<f.flags<<' '<<std::get<int32_t>(*f.value)<<' '<<f.tagOffset<<'\n';
+  }
+  for(auto fixture:{"","?MaxPlayers=24"}){
+   auto options=std::make_shared<std::string>(fixture),error=std::make_shared<std::string>("unchanged");
+   StartupArg args[]={{options,false},{error,true}};
+   auto res=StartupVm(bindings,true).run(*cls,std::nullopt,*init,args);
+   std::cout<<"I "<<name<<' '<<(fixture[0]?"nonempty":"empty")<<' '<<res.complete<<' '<<res.blocker<<'\n';
+   for(auto& line:res.trace)std::cout<<"U "<<line<<'\n';
+   require(!res.complete&&*error=="unchanged","unqualified complete InitGame or out mutation");
+  }
  }
  std::cout<<"P\n"<<std::flush;
  }catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 2;}

@@ -5,7 +5,7 @@ instruction shape/native declarations. No original source writes or game launch.
 import collections,hashlib,pathlib,struct,subprocess,sys
 from qualify_cross_package import ansi,import_path,metadata,read_name,CLASS
 from qualify_wotc_metadata import EXPECTED
-root,decoder,generated_config=map(pathlib.Path,sys.argv[1:])
+root,decoder,generated_config=map(pathlib.Path,sys.argv[1:4])
 profile='(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read* (subpath "/Users/veland") (subpath "/Volumes/Media") (subpath "/Volumes/Games/SteamLibrary"))'
 aliases=("Core","Engine","XComGame")
 class Source:
@@ -77,7 +77,7 @@ def method(cls,n):
   if q:return q
   cls=sup(cls)
  return None
-focus={"MaxPlayers","MaxPlayersAllowed","bUsingArbitration"}
+focus={"MaxPlayers","MaxPlayersAllowed","bUsingArbitration"}|set(sys.argv[4:])
 def cdo(r):
  s=sources[r[0]];b=s.payload(r[1]);ref=struct.unpack_from("<i",b,len(b)-4)[0]
  assert ref>0 and s.ex[ref][2]==r[1]
