@@ -268,6 +268,49 @@ expected.update({
 "__ZN10FNameEntry8SetFlagsEy":0x100120d10})
 ranges.update({"124054:124074":"c131a1c545572d5a770df494b6dd62464f973d332346dff29fff4f99ad723e80","126a07:126a70":"1272226fb41dbf8631fc0b5882c3a672e0db13bdc02a1e9ad1b9151458dd011e"})
 expected.update({"__ZN5FName10StaticInitEv":0x100122140,"__ZN5FName8HardcodeEP10FNameEntry":0x100120d20})
+
+ranges.update({
+"5b3710:5b3767":"e54c5041d6b0d73749922a4227280e11d5ef1ac5e981814b305e1b836cb4f3dd",
+"5b3600:5b365c":"72596a8d3a382835bf2d2ac398c0a485294839fe2a6e8743b4eb5d0263a0bba6",
+"5b3660:5b3673":"e8cddd8c5e863ef3a21384840071c7b5e31b862e39cc8728a6454126531b3f0f",
+"1999bf0:1999c30":"5ee5668906b767dcff54ca7ce32fbb813e1fbe5f0ce57e51c038e12ae9569f4f",
+"199fe00:199fe33":"7e6022fad2e6a08a63cc2e4e6bec5e72385519b3a5a5eb1dafa977778a0f1985",
+"158d270:158d27a":"ab0d199e207876ff36b42371b9dd9fd85307760b37429d1ed309164e26f14cfc",
+"1540090:154009a":"b828229179447147849e8632f091fd544cd5164db50de8ce2c95d66e77487f8a",
+"1604e20:1604e2c":"bf5abc129699ca5ea78d3924ac4f2d7cb7ea91bb0769f85b87c0c6003356cca0",
+"1604d40:1604d9d":"364508063cfa093bd09962b93383a12276988cb63804976ea0b3ae53b82bc838",
+"d46189:d461fa":"bceb8a72040c4e14b4e7ca16c1616676b3c2841fa8399a146a41f116162f26ec",
+"54b4d0:54b54a":"2bcfbcef64e1f5000ca6c8b49ab5beb6b134bfebb93ef51ce79d2cbb6f8c61f3",
+"5b3980:5b3993":"40d2d78c25ceadf09cc64748477ccbcfdf6b9fa1394bfc7db573972b307d2b35",
+"5a0f80:5a10aa":"314034c5e26df5c142ed7e5bac35df30e02d4749b3ea20f33ac290befa809e51",
+"1cb150:1cb32a":"c676967ba5ad1c790199eede2da3c5b3a86f562db30a5e7866560050678ddb75"})
+expected.update({
+"__ZN7UEngine18PrivateStaticClassE":0x1035cd368,"__ZN7UEngine14GetARandomSeedEv":0x1005b3710,
+"__ZN7UEngine14SetRandomSeedsEi":0x1005b3600,"__ZN7UEngine11GetSyncSeedEv":0x1005b3660,
+"__ZN7UEngine19execGetLastInitSeedER6FFramePv":0x10054b4d0,"__ZN7UEngine22SetLoadRandomSeedValueEi":0x1005b3980,
+"_QueryPerformanceCounter":0x101999bf0,"_macdoze_srand":0x10199fe00,"_macdoze_rand":0x10199fe10,"_GSRandSeed":0x1035f0390,
+"__ZN9UNameList19InitializeNameListsEv":0x1001cb150,"__ZN9UNameList18PrivateStaticClassE":0x10355e380,
+"_ENGINE_OnEngineInit":0x1035cc678,"_XCOMGAME_BuildLocalization":0x1035f0fe0,
+"__ZNK7UObject19FindFunctionCheckedE5FNamej":0x10012e970})
+ranges.update({"b79ef0:b7a278":"61424b796d56e2f2ebd437291f32274aa666acc6097b4ae9b3e09a3079bf17e8",
+"b6f3c0:b6f5e0":"cb46629ff2e97de49f059885e07ee1798fadf60c6e5ad6ab66c30b8464791bcd",
+"d461fa:d462b1":"27b8ee6b07da49064bd49be187d6c95b7772f8d686eaa693406e5ba56e915acc",
+"8c2150:8c217f":"0b5b48cbe07532961fff2d439a5ae5547174b6b59216a37f7927ee5624e7d310"})
+expected.update({"__ZN7UObject7execNewER6FFramePv":0x100b79ef0,"__ZN7UObject19execDynArrayAddItemER6FFramePv":0x100b6f3c0,
+"__ZN15UX2EventManager18PrivateStaticClassE":0x1035f2c20,"__ZN17UAnalyticsManager18PrivateStaticClassE":0x1035f2360,
+"__ZN17UAnalyticsManager4InitEv":0x1008c2150,"__ZTV17UAnalyticsManager":0x103103f98})
+
+ranges.update({"12a2ae2:12a490c":"147624e5bc90012dc57daa940b17a06f0fed9bf7af99a20a49e6c5fa91869680",
+"1234c20:1234c66":"9d7bbf8e050cf005257d06dc1f441709e295708bea4df0f49d040df5d9116dca",
+"8c2150:8c316c":"880aaf71c3378ecad3d3b425ec488f5259b4463edab42248e88f83f2a871ac2a",
+"900f90:901169":"aef1d974accf43feefc69e6a99283599a0d151f61f1d2003556b3d5f92e5c9f0",
+"9011b0:901512":"94454011ba324f05a74b06afa3fe346edf3a0a76a33f04ef533f15b3f0414de2",
+"d4dfb0:d4dfbd":"e1fd12fc113b68512a9d3c6d66e93317011b05678439999e12e9a961399d45fc"})
+expected.update({"__ZN24UXComGameState_Analytics22BuildFiraxisMetricsSetEv":0x101234c20,
+"__ZN24UXComGameState_Analytics14FiraxisMetricsE":0x10364f768,
+"__ZN11UXComEngine15GetEventManagerEv":0x100d4dfb0,
+"__ZN15UX2EventManager16RegisterForEventER7UObject5FName15FScriptDelegatehiPS0_jS4_b":0x1009011b0,
+"__ZTV15UX2EventManager":0x103109968})
 expected.update({"__ZN6AActor29SetCollisionFromCollisionTypeEj":0x100ecfe30,
 "__ZN7UObject15execNot_PreBoolER6FFramePv":0x100b5e060,
 "__ZN7UObject19execNotEqual_IntIntER6FFramePv":0x100b5c220})
@@ -438,4 +481,21 @@ with open(binary,"rb") as f:
  assert m[0x28c85c8:0x28c85d6]==b"ScriptWarning\0" and struct.unpack_from("<I",m,0x12405c)[0]==769
  assert call(0x12406f)==expected["__ZN5FName8HardcodeEP10FNameEntry"]
  assert m[0x126a1b:0x126a23]==bytes.fromhex("49c7042400000000")
+ assert stub_name(0x10243e9f0)=="_mach_absolute_time"
+ assert call(0xd4618c)==expected["__ZN7UEngine14GetARandomSeedEv"] and call(0xd46196)==expected["__ZN7UEngine14SetRandomSeedsEi"]
+ assert call(0x5b3759)==expected["_QueryPerformanceCounter"] and call(0x5b362e)==expected["_macdoze_srand"]
+ assert m[0x29a0cd6:0x29a0cde+10].decode("utf-16le").split("\0")[0]=="FIXEDSEED"
+ assert m[0x5b3727:0x5b372e]==bytes.fromhex("83b8140a000000")
+ assert m[0x54b53c:0x54b542]==bytes.fromhex("8b80180a0000") and m[0x5b366b:0x5b3671]==bytes.fromhex("8b80100a0000")
+ assert m[0x5b3984:0x5b398a]==bytes.fromhex("89b71c0a0000")
+ assert call(0xd461cb)==expected["__ZN9UNameList19InitializeNameListsEv"]
+ assert call(0x1cb2cd)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
+ assert 0x1001cb2e6+struct.unpack_from("<i",m,0x1cb2e2)[0]==expected["_ENGINE_OnEngineInit"]
+ assert 0x100d461e1+struct.unpack_from("<i",m,0xd461dd)[0]==expected["_XCOMGAME_BuildLocalization"]
+ assert call(0xb7a26a)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
+ assert call(0xd46239)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"] and call(0xd4628b)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
+ assert struct.unpack_from("<Q",m,0x3103f98+16+0x298)[0]==expected["__ZN17UAnalyticsManager4InitEv"]
+ assert call(0x8c2167)==expected["__ZN24UXComGameState_Analytics22BuildFiraxisMetricsSetEv"]
+ assert struct.unpack_from("<Q",m,0x31775b8+16+0x2e8)[0]==expected["__ZN11UXComEngine15GetEventManagerEv"]
+ assert struct.unpack_from("<Q",m,0x3109968+16+0x298)[0]==expected["__ZN15UX2EventManager16RegisterForEventER7UObject5FName15FScriptDelegatehiPS0_jS4_b"]
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")

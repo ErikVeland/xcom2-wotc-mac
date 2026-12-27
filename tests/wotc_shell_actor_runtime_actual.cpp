@@ -31,7 +31,17 @@ int main(int argc,char**argv){
  require(eh&&rh&&ro.outer==eh&&boot.redActivated()&&boot.scriptWarningFlags()==0x100000000000ull&&!boot.getContentManager(eh)&&!boot.complete()&&!engine.contentCandidate.handle&&engine.contentCandidate.outer==eh,"actual pending engine boot");
  std::cout<<"E "<<eo.cls.object<<' '<<eo.cdo.object<<' '<<eo.defaults.size()<<' '<<eh.slot<<' '<<eo.outer.slot<<' '<<ro.cls.object<<' '<<ro.cdo.object<<' '<<rh.slot<<' '<<ro.outer.slot<<' '<<boot.redActivated()<<' '<<engine.content.object<<' '<<engine.contentCandidate.cdo.object<<' '<<engine.contentCandidate.defaults.size()<<' '<<engine.loadingEvents<<' '<<boot.getContentManager(eh).slot<<'\n';
  std::cout<<"N 769 ScriptWarning "<<boot.scriptWarningFlags()<<'\n';
- boot.rollback();require(!boot.getEngine()&&!boot.red()&&!boot.scriptWarningFlags(),"actual engine rollback");bool invalid=false;try{boot.object(eh);}catch(const std::exception&){invalid=true;}require(invalid,"engine handle invalidated");
+ auto counter=mach_absolute_time();auto seed=boot.initializeSeed(counter);require(seed.initialized&&seed.requests==1&&seed.seed==uint32_t(counter)&&seed.globalSRand==seed.seed&&seed.macdoze==seed.seed&&seed.engineSync==seed.seed&&seed.cdoLastInit==seed.seed,"actual native seed initialization");
+ std::cout<<"Q "<<seed.counter<<' '<<seed.requests<<' '<<seed.seed<<' '<<first_macdoze_next(seed.seed)<<'\n';
+ auto bootOuter=eo.outer;auto config=inspect_name_list_config(path);auto names=boot.initializeNameLists(config);require(names.size()==2&&boot.object(names[0]).outer==bootOuter&&boot.object(names[1]).outer==bootOuter,"actual NameList ownership");
+ std::cout<<"L "<<config.files<<' '<<config.bytes<<' '<<boot.object(names[0]).cls.object<<' '<<boot.object(names[1]).cls.object<<' '<<names[0].slot<<' '<<names[1].slot<<'\n';
+ auto tags=boot.buildLocalization();require(tags.size()==6&&boot.engineField("LocalizeContext"),"actual complete localization callback");
+ std::cout<<"T "<<boot.engineField("LocalizeContext").slot;for(auto h:tags)std::cout<<' '<<h.slot<<':'<<boot.tagValue(h);std::cout<<'\n';
+ auto managers=boot.enterManagerInit();require(boot.object(managers.first).outer==eh&&boot.object(managers.second).outer==eh&&!boot.getContentManager(eh),"actual pending analytics lifecycle");
+ std::cout<<"M "<<managers.first.slot<<' '<<boot.object(managers.first).cls.object<<' '<<boot.object(managers.first).defaults.size()<<' '<<managers.second.slot<<' '<<boot.object(managers.second).cls.object<<' '<<boot.object(managers.second).defaults.size()<<'\n';
+ auto exe=path.parent_path().parent_path().parent_path()/"XCOM 2 WotC.app/Contents/MacOS/XCOM 2 WotC";auto analytics=boot.initializeAnalytics(read_analytics_literals(exe));require(analytics.first==351&&analytics.second==40&&boot.analyticsInitialized()&&!boot.getContentManager(eh),"actual completed local analytics init");
+ std::cout<<"Y "<<analytics.first<<' '<<analytics.second<<' '<<boot.analyticsInitialized()<<' '<<boot.analyticsFingerprint()<<'\n';
+ boot.rollback();require(!boot.getEngine()&&!boot.red()&&!boot.scriptWarningFlags(),"actual engine rollback");bool invalid=false;try{boot.object(eh);}catch(const std::exception&){invalid=true;}require(invalid&&!boot.analyticsInitialized(),"engine handle and local registrations invalidated");
  ShellActorRuntime runtime(bindings,m,roots);
  std::cout<<"W "<<roots.world<<' '<<roots.level<<' '<<roots.worldInfo<<' '<<runtime.actors()<<'\n';
  for(int i=0;i<1;++i){

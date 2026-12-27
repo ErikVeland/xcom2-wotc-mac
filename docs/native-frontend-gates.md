@@ -1724,3 +1724,81 @@ CONTENT_HEADER 11 11 {} 0 shared 1
 174 exact original export-trie symbols / 197 pinned installed ranges.
 The live original Engine, globally initialized world, published GRI
 ReceivedGameClass and playable main menu are not yet reached.
+
+### Actual seed, name-list, localization and local analytics startup callbacks
+
+Continued the original XComEngine::Init prefix rather than assuming
+its intermediate native dependencies succeeded. Original UEngine
+GetARandomSeed reads the base UEngine CDO m_iSeedOverride +0xa14;
+actual adjacent SyncSeed/LastInit/LoadSeed native member addresses
+and getter/setter routines, source int declarations and non-config
+flags are verified. All four are absent from the actual base CDO and
+the earlier verified native constructor zero-fill applies. Original
+zero-override branch increments request count and takes low32 of
+QueryPerformanceCounter, whose installed platform routine reaches
+mach_absolute_time with pause-correction state; the declared cold
+startup has zero correction. The native ARM64 probe supplies its real
+host tick (not a fabricated seed), verifies low32 and a non-mutating
+independent first macdoze RNG recurrence. Actual SetRandomSeeds copies
+that value to portable GSRand, macdoze private state, live engine
+SyncSeed and base CDO LastInitSeed; no process-global production RNG
+is changed. FIXEDSEED would force zero, not used on the actual probe.
+
+Original UNameList::InitializeNameLists native constructor/iteration
+dispatch is pinned. In the explicit three-source-package class scope
+only Engine.NameList and XComGame.XComNameList occur. Both concrete
+source class flags and empty CDOs verified. Independent scan of the
+actual installed base config and English localization scope (266
+files / 9,860,537 bytes) finds no NameListConfig key (case-insensitive
+ANSI and UTF-16LE). No generated/mod/user config inference is made.
+The portable registry constructs both source-derived objects under
+Transient, executes exact 3-byte base OnEngineInit return and exact
+56-byte derived empty-array loop branch/return; no names synthesized.
+Handles 4 and 5. This is a complete callback in the admitted source
+scope, not a generalized live native class registry.
+
+Full original XComEngine.BuildLocalization 277-byte event now
+executes, validating every new class/self/optional operand, exact
+localization field target and pointer-array item append. Native
+execNew direct source branch and DynArrayAddItem are independently
+pinned; this declared cold/no-remap context never claims a live
+mod-remap implementation. Actual source-derived engine-owned objects
+are context handle 6 and six tag classes handles 7-12 with their
+actual inherited CDO strings and ordered context array:
+XGParam, Bullet, Obj, Ability, Metric, Photobooth. Engine field links
+are registered. Callback reaches original void return.
+
+Original next native allocations construct actual X2EventManager
+handle 13 (one source tag) and UAnalyticsManager handle 14 (one
+source tag), both under Engine. Native event manager getter and
+Analytics::Init vtable call are independently pinned. That Init's
+first helper **BuildFiraxisMetricsSet** is local, not a telemetry
+transmission. A private bounded reader derives the 351 exact compiled
+metric literal keys from the native BSS initializer's 351 consecutive
+constructor sites, and original native local filter insert loop. A
+separate independent oracle checks the ordered key digest
+2cc5cb83bc4e1ddeb51735fc28b63ba677c7e21e5913e1903d1b7eb3c27ffd72;
+all 351 unique even case-folded. The same exact installed binary
+constructs 40 event/delegate pairs; 40 appear in the original source
+AnalyticsManager, 39 distinct delegate names and 40 distinct event
+names. The source CDO is the listener, delegate object and source
+filter are null, mode1/priority50, actual registration category.
+Original EventManager::RegisterForEvent native empty/new-record path
+and duplicate lookup/write semantics are pinned. The portable empty
+registry registers all exact 40 records without firing any event,
+sending telemetry, obtaining account information, or touching
+external services. Complete local callback result:
+Y 351 40 1 9507585116056070540
+Native independent full registry fingerprint matches; no live
+original ABI/event execution claimed. Full rollback invalidates
+portable handles/generation and all local state.
+
+ARM64 actual independent source test PASS, all 11 existing content
+metadata/header references remain qualified, and original binary
+proof now covers 200 exact export-trie symbols and 221 pinned
+ranges. Next real original callback is X2AchievementTracker::Init
+after its source allocation, followed by CardManager and
+XComAISpawnManager native setup, before content manager publication.
+Achievement/platform interactions must not be fired or fabricated.
+Engine GetContentManager still returns null; no initialized original
+engine, content object, GRI GameClass or interactive main menu yet.

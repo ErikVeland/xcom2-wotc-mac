@@ -183,6 +183,54 @@ wanted.insert(0,f"E {eng[1]} {ec} {len(ef)} 2 1 {red[1]} {rc} 3 2 1 {cm[1]} {cc}
 # The private decompressor is sandboxed. No event payloads, audio files
 # or audio data are retained, played, reconstructed or fetched.
 wanted.insert(1,"N 769 ScriptWarning 17592186044416")
+# Independent actual clean source-only NameList config and class inventory.
+nbase=child((1,0),"NameList","Class");nder=child((2,0),"XComNameList","Class");assert sup(nder)==nbase
+assert not overlay(nbase)[1] and not overlay(nder)[1]
+field="namelistconfig";nf=nb=0
+for d in [cfgroot/"config",cfgroot/"localization/int",cfgroot.parent/"engine/config",cfgroot.parent/"engine/localization/int"]:
+ for p in d.iterdir():
+  if p.suffix not in (".ini",".int"):continue
+  assert p.is_file() and not p.is_symlink();data=p.read_bytes().lower();assert field.encode() not in data and field.encode("utf-16le") not in data;nf+=1;nb+=len(data)
+wanted.insert(2,f"L {nf} {nb} {nbase[1]} {nder[1]} 4 5")
+classes=["XGLocalizeContext","XGParamTag","XGBulletTag","X2ObjectTag","X2AbilityTag","X2MetricTag","X2PhotoboothTag"]
+tagrows=[]
+for i,name in enumerate(classes):
+ cl=child((2,0),name,"Class");_,f=overlay(cl)
+ if i:
+  value=f["Tag"][1];tc=struct.unpack_from("<i",value)[0];assert tc==len(value)-4 and value[-1]==0;tagrows.append(f"{6+i}:{value[4:-1].decode('ascii')}")
+ else:assert not f
+wanted.insert(3,"T 6 "+" ".join(tagrows))
+evt=child((2,0),"X2EventManager","Class");an=child((2,0),"AnalyticsManager","Class")
+_,ed=overlay(evt);_,ad=overlay(an);wanted.insert(4,f"M 13 {evt[1]} {len(ed)} 14 {an[1]} {len(ad)}")
+# Independent actual compiled metadata oracle; first callback builds only
+# the local metric key set, then registers 40 unique local delegates.
+import mmap
+binary=cfgroot.parent.parent.parent/"XCOM 2 WotC.app/Contents/MacOS/XCOM 2 WotC"
+with binary.open("rb") as source, mmap.mmap(source.fileno(),0,access=mmap.ACCESS_READ) as mm:
+ def literal(off):
+  target=off+7+struct.unpack_from("<i",mm,off+3)[0];end=mm.find(b"\0",target,target+256);assert end>target;return mm[target:end].decode("ascii")
+ names=[]
+ for i in range(351):
+  off=0x12a2ae2+i*22;assert off+7+struct.unpack_from("<i",mm,off+3)[0]==0x340fe90+16*i
+  names.append(literal(off+7))
+ assert hashlib.sha256(b"\0".join(x.encode() for x in names)).hexdigest()=="2cc5cb83bc4e1ddeb51735fc28b63ba677c7e21e5913e1903d1b7eb3c27ffd72"
+ rows=[]
+ for i in range(40):
+  if i<22:a=0x8c2192+i*86;b=a+24;c=a+76
+  elif i==22:a=0x8c28f6;b=0x8c2911;c=0x8c2945
+  elif i==23:a=0x8c28f6;b=0x8c2963;c=0x8c2997
+  else:a=0x8c29a1+(i-24)*86;b=a+24;c=a+(70 if i==39 else 76)
+  cb,event,mode=literal(a),literal(b),struct.unpack_from("<I",mm,c+6)[0];assert mode==1 and method(an,None,cb)
+  rows.append((event.lower(),cb))
+ assert len(set(x[0] for x in rows))==40 and len(set(x.lower() for x in names))==351
+ fingerprint=14695981039346656037
+ def add(s):
+  global fingerprint
+  for b in s.encode("ascii")+b"\0":fingerprint=((fingerprint^b)*1099511628211)&0xffffffffffffffff
+ for name in sorted(x.lower() for x in names):add(name)
+ for evt,cb in sorted(rows):
+  for v in (evt,cb,"XComGame.AnalyticsManager","1","50"):add(v)
+ wanted.insert(5,f"Y 351 40 1 {fingerprint}")
 from qualify_chunk_map import oracle
 ready=0;refused=collections.Counter();ambiguity=0;pos=4;shared=0
 def outer_metadata(path):
@@ -242,7 +290,7 @@ assert pos==len(audio) and ready+sum(refused.values())+ambiguity==n
 print("CONTENT_HEADER",n,ready,dict(refused),ambiguity,"shared",shared,flush=True)
 pr=subprocess.Popen([str(reader),*[str(s.path) for s in sources],str(mapped.path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 try:
- seen=[]
+ seen=[];qseen=False
  while True:
   line=pr.stdout.readline().decode().strip()
   if not line:raise ValueError(pr.stderr.read().decode())
@@ -255,9 +303,12 @@ try:
     raw=pr.stdout.read(c);source.f.seek(po);assert raw==source.f.read(c);out=source.block(j)
    pr.stdin.write(b"OK\n"+out);pr.stdin.flush();continue
   print(line,flush=True)
-  if line.startswith(("E ","N ","W ","A ","O ","G ","S ","X ")):seen.append(line)
+  if line.startswith("Q "):
+   assert not qseen;qseen=True
+   tick,requests,seed,rand=map(int,line.split()[1:]);assert requests==1 and seed==tick&0xffffffff and rand==(((seed*214013+2531011)&0xffffffff)>>16)&0x7fff
+  if line.startswith(("E ","N ","L ","T ","M ","Y ","W ","A ","O ","G ","S ","X ")):seen.append(line)
   if line=="P":break
- pr.stdin.close();assert pr.wait(timeout=10)==0;assert seen==wanted,(seen,wanted)
+ pr.stdin.close();assert pr.wait(timeout=10)==0;assert qseen and seen==wanted,(seen,wanted)
  print("PASS source registry, actual environment actor and pending GRI callback/rollback")
 finally:
  if pr.poll() is None:pr.kill();pr.wait()
