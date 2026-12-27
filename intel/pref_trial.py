@@ -19,6 +19,7 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -40,6 +41,63 @@ MARKERS = {
     'tactical_map_s': re.compile(r'XCom_Maps: , \S+, , (\d+\.\d+)'),
     'loading_movie_s': re.compile(r'LOADING MOVIE TIME: (\d+\.\d+) sec'),
 }
+# macOS background work that is safe to end: it restarts by itself and holds nothing unsaved.
+BACKGROUND = {'photolibraryd', 'photoanalysisd', 'cloudphotod', 'mediaanalysisd', 'mediaanalysisd-access', 'mdworker_shared',
+              'suggestd', 'knowledgeconstructiond', 'triald'}
+IGNORED = {'WindowServer', 'ps'}
+BUSY = 40  # percent of one core
+
+
+def busy(listing):
+    """(pid, percent, name) for each busy process, from `ps -Ao pid=,pcpu=,comm=`, busiest first."""
+    rows = [line.split(None, 2) for line in listing.splitlines()]
+    found = [(int(pid), float(cpu), Path(path.strip()).name) for pid, cpu, path in rows]
+    return sorted((x for x in found if x[1] >= BUSY and x[2] not in IGNORED and x[0] != os.getpid()), key=lambda x: -x[1])
+
+
+def busy_now():
+    return busy(subprocess.run(['/bin/ps', '-Ao', 'pid=,pcpu=,comm='], capture_output=True, text=True, check=True).stdout)
+
+
+def quiet_the_mac():
+    """End known background hogs. Name anything else, which may hold unsaved work, and let the person decide."""
+    for _ in range(3):
+        hogs = [x for x in busy_now() if x[2] in BACKGROUND]
+        if not hogs:
+            break
+        for pid, cpu, name in hogs:
+            print(f'Ending {name} ({cpu:.0f}% CPU)', flush=True)
+            subprocess.run(['/bin/kill', str(pid)], check=False)
+        time.sleep(5)
+    while left := busy_now():
+        print('Still busy: ' + ', '.join(f'{name} ({cpu:.0f}%, pid {pid})' for pid, cpu, name in left))
+        answer = input('Quit these, then press Return to check again. Type RUN to test anyway, or STOP: ').strip().upper()
+        if answer == 'STOP':
+            raise SystemExit('Stopped. The game was not started.')
+        if answer == 'RUN':
+            break
+    return left
+
+
+def observe(dest, proc, seen):
+    """While the game runs, note what else is busy, and take two short stack samples: one loading, one in the menu."""
+    ready = None
+    due = {'loading': 40, 'menu': None}
+    clock = time.monotonic()
+    while proc.poll() is None:
+        elapsed = time.monotonic() - clock
+        for _, cpu, name in busy_now():
+            if name != Path(EXE).name:
+                seen[name] = max(cpu, seen.get(name, 0))
+        log = dest / 'Accel/accel.log'
+        if ready is None and log.is_file() and 'ENGINE READY' in log.read_text(errors='replace'):
+            ready, due['menu'] = elapsed, elapsed + 60
+        for name, at in due.items():
+            if at is not None and elapsed >= at:
+                due[name] = None
+                subprocess.run(['/usr/bin/sample', str(proc.pid), '2', '-file', str(dest / f'{name}.sample.txt')],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        time.sleep(10)
 
 
 def disk_floor():
@@ -179,16 +237,20 @@ def launch(dest, variant, hud, preflight, accel=()):
         print('Preflight passed. The game was not started.')
         return
     check_quiescent()
+    busy_before = quiet_the_mac()
     started = time.strftime('%Y-%m-%d %H:%M:%S')
     print('LAUNCH', started, flush=True)
     clock, wall = time.monotonic(), time.time()
     with (dest / 'game.log').open('xb') as log:
         proc = subprocess.Popen(box + command, env=env, cwd=str(dest), stdout=log, stderr=subprocess.STDOUT)
         (dest / 'running.json').write_text(json.dumps({'pid': proc.pid}))
+        busy_during = {}
+        threading.Thread(target=observe, args=(dest, proc, busy_during), daemon=True).start()
         status = proc.wait()
     prefs = (dest / PREF).read_bytes()
     result = {
         'run': dest.name, 'variant': variant, 'accel': list(accel), 'hud': hud, 'started': started, 'exit': status,
+        'busy_before': busy_before, 'busy_during': dict(busy_during),
         'seconds': round(time.monotonic() - clock, 1), **engine_markers(dest, wall), 'pipelines': pipelines(dest),
         'preferences_after': {name: values(prefs, path).get(name) for path, name, _, _ in VARIANTS[variant]},
         **(accelerator_log(dest, wall) if accel else {}),

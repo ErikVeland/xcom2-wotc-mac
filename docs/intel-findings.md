@@ -41,7 +41,7 @@ Speeding up the game thread will therefore not raise the frame rate in these sce
 
 After a normal exit each run writes `result.json` with engine load markers and pipeline counts. `mtl.*` rows confirm that Metal ran. The Metal run shows Apple's performance HUD; OpenGL runs cannot, so compare frame rates with the Instruments capture.
 
-## Load-time accelerator (27 December 2026, no completed run yet)
+## Load-time accelerator (27 December 2026, no valid timing yet)
 
 The first Metal run (`metal-01`) reached the menu and Erik reported a sustained 70 fps. It crashed while loading the Turn 2 save, after the map had loaded. The render thread was in `drawPrimitives:…baseInstance:`. The renderer ignores the error from `newRenderPipelineStateWithDescriptor:error:`, so a missing pipeline is the likely cause. The add-on records the real error.
 
@@ -61,8 +61,25 @@ The first Metal run (`metal-01`) reached the menu and Erik reported a sustained 
 
 - **Cause:** the game allocates each `std::thread` record with its own `operator new` (`0x53dc4b`). The system's libc++ releases that record with the system `free` when the thread exits. The add-on had redirected only the game's own calls to `free`, so the system rejected the pointer and aborted.
 - **Fix:** the add-on's heap is now registered as a malloc zone, so the system's `free`, `realloc` and `malloc_size` recognise its memory from any library. This replaced the redirected calls. If the system does not recognise the memory, the part turns itself off.
-- **Test:** `accel-test` now repeats the crashing pattern 2,000 times on the Mac before each launch. The fix has compiled but has not run yet.
+- **Test:** `accel-test` now repeats the crashing pattern 2,000 times on the Mac before each launch. It passed on the Mac before the second run.
 
 The engine times saved in that run's `result.json` are wrong. They came from an older log that every copy starts with, and the script now ignores logs that predate the launch.
 
 About 20 seconds passed between launch and the add-on loading. Each trial uses a fresh copy of the game, so this may be macOS checking and translating a new executable, which an installed copy would not repeat. Results now record it as `code_started_s`.
+
+### Second run: slow, not a valid comparison
+
+`fast-metal-02` started, reached the menu and quit normally, with no failed shaders, pipelines or skipped draws. The crash fix held. It was also much slower than `metal-01`, which had no add-on.
+
+| | `metal-01` | `fast-metal-02` |
+| --- | ---: | ---: |
+| Launch to the engine's own clock starting | about 7 s | about 19 s |
+| Engine clock when its log opened | 23.2 s | 49.2 s |
+| Engine clock at the saves check | 74.3 s | 142.1 s |
+| Menu frame rate, read by Erik | about 70 fps | under 30 fps |
+
+Erik found macOS's `photolibraryd` using a lot of CPU just after the run. The slowdown began before any add-on code ran, which fits a busy Mac. Loading an inserted library could also slow that first step, so the add-on is not cleared. Neither explanation is proven, and the run says nothing about whether the add-on helps.
+
+The run did show that the engine makes about 127 million `realloc` calls before the menu, against 24 million `malloc` calls.
+
+Trials now end known macOS background work before launch, stop if anything else is busy, record what was busy during the run, and take two short stack samples.

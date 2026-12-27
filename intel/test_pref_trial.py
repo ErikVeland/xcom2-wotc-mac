@@ -96,6 +96,13 @@ class Results(unittest.TestCase):
             con.close()
             self.assertEqual(pref_trial.pipelines(dest), {'gl.rp': 1, 'mtl.rp': 2})
 
+    def test_busy_processes_are_named_and_sorted(self):
+        listing = ('  10  99.5 /System/Library/PrivateFrameworks/PhotoLibraryServices.framework/photolibraryd\n'
+                   ' 200   3.0 /usr/sbin/cfprefsd\n 300 140.0 /Applications/My App.app/Contents/MacOS/My App\n'
+                   ' 400  60.0 /System/Library/WindowServer\n')
+        self.assertEqual(pref_trial.busy(listing), [(300, 140.0, 'My App'), (10, 99.5, 'photolibraryd')])
+        self.assertIn('photolibraryd', pref_trial.BACKGROUND)
+
     def test_missing_log_gives_no_markers(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(pref_trial.engine_markers(Path(tmp), 0), {})
