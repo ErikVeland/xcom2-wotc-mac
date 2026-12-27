@@ -29,7 +29,7 @@ The build the tester plays on is `intel/launchers/0 - Play.command`. It keeps on
 
 - `intel/`: trials, launchers and the load-time add-on for the Intel game.
 - `src/`, `tests/`, `tools/`: native port research and the first Intel patch tools.
-- `docs/`: findings and design notes. Start with [Intel findings](docs/intel-findings.md), [lessons for the port](docs/port-lessons.md), [native port](docs/native-port.md) and [Metal renderer](docs/metal4-renderer.md).
+- `docs/`: findings and design notes. Start with [Intel findings](docs/intel-findings.md), [Feral's Metal renderer](docs/feral-metal.md), [lessons for the port](docs/port-lessons.md), [native port](docs/native-port.md) and [Metal renderer](docs/metal4-renderer.md).
 
 The trial scripts expect the author's folder layout and exact game version, so they will not run elsewhere without changes.
 

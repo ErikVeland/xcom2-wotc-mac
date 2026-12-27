@@ -2,7 +2,7 @@
 //
 // Inserted with DYLD_INSERT_LIBRARIES into an isolated copy. It never edits code. It swaps entries in
 // tables of function pointers, and only after the executable's UUID and every original entry match.
-// The X2A variable picks parts: alloc, find, loc, read, text, wait, overlap, metal, trace. Any other value only
+// The X2A variable picks parts: alloc, find, loc, read, text, wait, overlap, metal, trace, shaders. Any other value only
 // records timings. X2A_FPS holds the frame rate to an even pace and needs the metal part.
 #include <ctype.h>
 #include <dlfcn.h>
@@ -353,7 +353,7 @@ static const char *function_name(id descriptor, const char *which) {
 
 static void save_text(const char *kind, uint64_t number, const char *body) {
     char path[1200];
-    snprintf(path, sizeof path, "%s/%s-%03llu.txt", dir, kind, (unsigned long long)number);
+    snprintf(path, sizeof path, "%s/%s-%04llu.txt", dir, kind, (unsigned long long)number);
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) return;
     write(fd, body, strlen(body));
@@ -370,6 +370,25 @@ static const char *source_of(const char *function) {
         if (body && strstr(body, function)) return body;
     }
     return NULL;
+}
+
+// The shaders part saves every shader and pipeline description, as reference for the native port. They come
+// from the game, so they stay on the machine that made them. Written by the watch thread, not while drawing.
+static bool save_shaders;
+static _Atomic(id) descriptors[4096];
+
+static void write_shaders(void) {
+    static size_t shader, pipeline;
+    static void *(*push)(void);
+    static void (*pop)(void *);
+    if (!push) {
+        push = (void *(*)(void))dlsym(RTLD_DEFAULT, "objc_autoreleasePoolPush");
+        pop = (void (*)(void *))dlsym(RTLD_DEFAULT, "objc_autoreleasePoolPop");
+    }
+    void *pool = push();
+    for (id s; shader < 4096 && (s = atomic_load(&sources[shader])); shader++) save_text("library", shader, text(s));
+    for (id d; pipeline < 4096 && (d = atomic_load(&descriptors[pipeline])); pipeline++) save_text("descriptor", pipeline, text(d));
+    pop(pool);
 }
 
 // Metal rejects a shader that writes floats into a whole-number target. Rebuild it to write the same bits.
@@ -405,7 +424,8 @@ static id new_pipeline(id self, SEL command, id descriptor, id *error) {
     uint64_t start = now();
     id state = SEND(id, id, id *)(self, sel("newRenderPipelineStateWithDescriptor:error:"), descriptor, &local);
     atomic_fetch_add_explicit(&pipeline_ns, now() - start, memory_order_relaxed);
-    atomic_fetch_add_explicit(&pipelines, 1, memory_order_relaxed);
+    uint64_t index = atomic_fetch_add_explicit(&pipelines, 1, memory_order_relaxed);
+    if (save_shaders && index < 4096) atomic_store(&descriptors[index], SEND(id)(descriptor, sel("copy")));
     if (!state) {
         const char *function = function_name(descriptor, "fragmentFunction"), *source = source_of(function);
         id reason = local;
@@ -722,6 +742,7 @@ static void *watch(void *trace) {
             counters();
         }
         if (started && trace) trace_threads(tick % 12 == 0), write_stacks();
+        if (save_shaders && tick % 50 == 0) write_shaders();
         if (tick % 250 == 0) counters(), thread_load();
     }
     return NULL;
@@ -777,7 +798,11 @@ __attribute__((constructor)) static void start(void) {
         getdata_orig = AT(getdata_fn, 0x1ac44a0);
         if (swap(V_GETDATA, 0x1ac44a0, (void *)hook_getdata)) note("overlap on");
     }
-    if (strstr(parts, "metal")) note(start_metal() ? "metal on" : "SKIP metal");
+    if (strstr(parts, "metal")) {
+        bool on = start_metal();
+        save_shaders = on && strstr(parts, "shaders");
+        note(on ? "metal on" : "SKIP metal");
+    }
     pthread_t t;
     if (!pthread_create(&t, NULL, watch, strstr(parts, "trace") ? &t0 : NULL)) pthread_detach(t);
 }
