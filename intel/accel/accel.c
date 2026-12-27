@@ -259,25 +259,12 @@ static int import_yield(void) {
 }
 
 // ---------------------------------------------------------------- overlap
-// At the end of each frame the engine spins until the graphics chip has caught up, so the two take turns
-// instead of working at the same time. Report that one query as finished. Metal still limits how far the
-// game can run ahead, because a layer has only three images to draw into.
-#define V_GETDATA 0x3297a88
-typedef int (*getdata_fn)(void *, void *, void *, uint32_t, uint32_t);
-static getdata_fn getdata_orig;
-static _Atomic uint64_t overlapped;
-
-static int hook_getdata(void *self, void *query, void *data, uint32_t size, uint32_t flags) {
-    uintptr_t *frame = __builtin_frame_address(0);
-    uintptr_t from = frame[1] - base;
-    // The caller is the engine's shared "wait for a query" routine, so also check who called that.
-    if ((from == 0xc89c54 || from == 0xc89ccc) && ((uintptr_t *)frame[0])[1] - base == 0xc9e371 && data && size == 4) {
-        atomic_fetch_add_explicit(&overlapped, 1, memory_order_relaxed);
-        *(uint32_t *)data = 1;
-        return 0;
-    }
-    return getdata_orig(self, query, data, size, flags);
-}
+// The engine waits for the graphics chip twice a frame: once after presenting, and once for last frame's visibility
+// tests. So the two take turns instead of working at the same time. Unreal already handles this for several graphics
+// chips drawing alternate frames: told there are two, it skips the first wait and reads visibility from two frames
+// ago. The rest of that mode stays off, because it has a switch of its own. Reading the older tests still stops the
+// game from running further ahead than that.
+#define V_GPU_COUNT 0x32ffb68
 
 // ---------------------------------------------------------------- metal
 // When a shader pipeline fails to build, Feral's renderer ignores the error and draws anyway, which
@@ -675,9 +662,9 @@ static bool rebind(const struct mach_header_64 *h, const char *name, void *repla
 static void counters(void) {
 #define L(x) ((unsigned long long)atomic_load(&x))
     note("alloc malloc=%llu realloc=%llu foreign=%llu | find walks=%llu hits=%llu other=%llu s=%.2f | loc missing=%llu avoided=%llu | "
-         "read grown=%llu direct=%llu MB=%llu s=%.2f pauses=%llu | overlapped=%llu | metal pipelines=%llu s=%.2f failed=%llu shaders=%llu s=%.2f failed=%llu skipped=%llu",
+         "read grown=%llu direct=%llu MB=%llu s=%.2f pauses=%llu | metal pipelines=%llu s=%.2f failed=%llu shaders=%llu s=%.2f failed=%llu skipped=%llu",
          L(n_malloc), L(n_realloc), L(n_foreign), L(find_walks), L(find_hits), L(find_other), (double)L(find_ns) / 1e9,
-         L(loc_misses), L(loc_hits), L(precache_grown), L(direct_reads), L(direct_bytes) >> 20, (double)L(read_ns) / 1e9, L(pauses), L(overlapped),
+         L(loc_misses), L(loc_hits), L(precache_grown), L(direct_reads), L(direct_bytes) >> 20, (double)L(read_ns) / 1e9, L(pauses),
          L(pipelines), (double)L(pipeline_ns) / 1e9, L(pipelines_failed), L(libraries), (double)L(library_ns) / 1e9, L(libraries_failed), L(skipped));
 }
 
@@ -795,8 +782,11 @@ __attribute__((constructor)) static void start(void) {
         note(ok && rebind(h, "_sched_yield", (void *)import_yield) ? "wait on" : "SKIP wait");
     }
     if (strstr(parts, "overlap")) {
-        getdata_orig = AT(getdata_fn, 0x1ac44a0);
-        if (swap(V_GETDATA, 0x1ac44a0, (void *)hook_getdata)) note("overlap on");
+        // Only at startup: visibility histories take their length from this when they are created.
+        int *count = AT(int *, V_GPU_COUNT);
+        bool ok = *count == 1;
+        if (ok) *count = 2;
+        note(ok ? "overlap on" : "SKIP overlap");
     }
     if (strstr(parts, "metal")) {
         bool on = start_metal();

@@ -18,7 +18,7 @@ There is nothing here to install yet. Everything is tested on one machine, an M4
 | Feral's unused Metal renderer | Runs the menu at about 78 fps and missions at about 30 fps, by the tester's reading of the on-screen counter. The add-on works around one shader that Metal rejects |
 | Load-time add-on (`intel/accel`) | Menu in about 67 seconds, down from about 119. Loading screen for a late-game save in 31 to 33 seconds, down from 37. One tester, runs not matched |
 | Earlier Intel patches | The resource request patch is in every current build. Two more fixes are now in the add-on, not yet run there |
-| Stutter | The engine waits for the graphics chip after every frame, which takes 62% of the render thread's time in missions. A fix is built but not yet run in the game |
+| Stutter | The engine waits for the graphics chip every frame, which takes 62% or more of the render thread's time in missions. A first fix only moved the wait. A second is built but not yet run in the game. Garbage collection also stops play for 0.1 to 0.2 seconds every 15 seconds |
 | Native port | Reads game packages and renders some original meshes and materials. Not playable |
 
 [Intel findings](docs/intel-findings.md) has the evidence, including what did not work.

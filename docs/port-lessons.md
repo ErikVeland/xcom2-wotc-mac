@@ -6,14 +6,14 @@ What the Intel game's loading and stutter teach about building the ARM64 and Met
 
 | Lesson | Why | Support |
 | --- | --- | --- |
-| Let the processor and the graphics chip work on different frames at the same time | The engine waits for the chip at the end of every frame. That wait filled 62% of the render thread's time in a mission | Measured in one run |
+| Let the processor and the graphics chip work on different frames at the same time | The engine waits for the chip at the end of every frame. That wait filled 62% of the render thread's time in a mission. Removing only that wait moved it to the visibility tests of the previous frame, so read those at least two frames late | Measured in two runs |
 | Never make the game thread wait for the main macOS thread | Asking it for the window position every frame caused freezes of up to a second | Measured in one run |
 | Never build a pipeline or shader on the thread that draws | New effects cost up to 1.7 s of building across a 30 s firefight, and single pipelines took up to 173 ms | Measured in one run |
 | Ship the full pipeline list and build it at install or first launch | macOS made known pipelines nearly free: 291 took 0.07 s in total, while 79 new ones took 1.1 s | Measured in one run |
 | Choose a frame rate the game can hold and present at that pace | At 36 fps on a 120 Hz display, half the frames differed in length from the one before | Measured. Whether an even 30 feels better is untested |
 | Log every slow frame with its cause from the first playable build | An average of 31 fps hid 34 frames of 100 ms or more, a tenth of mission time | Measured |
 | Budget effects on the GPU separately | Median GPU time went from about 15 ms to as much as 36 ms in heavy fire at 3440×1440 | Measured in one run |
-| Do not pause play to load or to clean up | Many hitches outside combat have neither a shader nor a disk cause | Cause still unknown |
+| Do not pause play to load or to clean up | Garbage collection stopped the game for 0.12 to 0.2 s every 15 seconds | Measured in one run |
 
 ## Loading with 221 mods
 

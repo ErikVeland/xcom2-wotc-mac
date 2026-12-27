@@ -130,6 +130,12 @@ class Results(unittest.TestCase):
             con.close()
             self.assertEqual(pref_trial.pipelines(dest), {'gl.rp': 1, 'mtl.rp': 2})
 
+    def test_garbage_collection_edit_changes_one_line(self):
+        ini = b'A=1\r\nTimeBetweenPurgingPendingKillObjects=15\r\nB=2\r\n'
+        self.assertEqual(pref_trial.collect_less_often(ini), b'A=1\r\nTimeBetweenPurgingPendingKillObjects=120\r\nB=2\r\n')
+        with self.assertRaises(SystemExit):
+            pref_trial.collect_less_often(b'A=1\r\n')
+
     def test_busy_processes_are_named_and_sorted(self):
         listing = ('10000001  99.5 /System/Library/PrivateFrameworks/PhotoLibraryServices.framework/photolibraryd\n'
                    '10000002   3.0 /usr/sbin/cfprefsd\n10000003 140.0 /Applications/My App.app/Contents/MacOS/My App\n'
