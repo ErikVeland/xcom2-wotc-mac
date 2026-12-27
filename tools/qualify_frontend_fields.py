@@ -3,7 +3,7 @@
 and function/state prefixes from exact installed xcomgame wrapper bytes.
 No raw game bytes retained. External codec reference, same for both readers."""
 import collections,hashlib,struct,subprocess,sys,pathlib
-path,reader,decoder=map(pathlib.Path,sys.argv[1:4]);defaults="--defaults" in sys.argv[4:]
+path,reader,decoder=map(pathlib.Path,sys.argv[1:4]);defaults="--defaults" in sys.argv[4:];bytecode="--bytecode" in sys.argv[4:]
 profile='(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read* (subpath "/Users/veland") (subpath "/Volumes/Media") (subpath "/Volumes/Games/SteamLibrary"))'
 with path.open("rb") as f:
  magic,bs,packed,raw=struct.unpack("<4I",f.read(16));assert magic==0x9e2a83c1 and bs==2097152
@@ -68,7 +68,44 @@ with path.open("rb") as f:
   assert visited==children[owner]
   expected.append(f"C {owner} {len(visited)}")
   totals["fields"]+=len(visited)
- if defaults:
+ if bytecode:
+  for r,(n,cl,sup,outer,sz,off) in enumerate(exports,1):
+   if outer<=0 or obj(outer) not in ("XComStartupGameInfo","XComMainMenuGame") or n not in ("InitGame","PendingMatch"):continue
+   b=read(off,sz);memory,data=struct.unpack_from("<ii",b,40);code=b[48:48+data];p=0;mem=0;tokens=0;object_refs=0;name_refs=0;labels=0;native=0;ended=False;has_labels=False;label_start=0;boundaries=set();targets=[]
+   def fname():
+    global p,mem
+    i,num=struct.unpack_from("<ii",code,p);assert 0<=i<nn and num>=0;p+=8;mem+=8;return names[i],num
+   def args(depth):
+    global p,mem,tokens
+    while code[p]!=0x16:expr(depth+1)
+    boundaries.add(mem);p+=1;mem+=1;tokens+=1
+   def expr(depth=0):
+    global p,mem,tokens,object_refs,name_refs,labels,native,ended,has_labels,label_start
+    assert depth<=16 and not ended and p<len(code);boundaries.add(mem);op=code[p];p+=1;mem+=1;tokens+=1
+    if op in (0,0x48,0x1c):
+     ref=struct.unpack_from("<i",code,p)[0];assert 0<ref<=ne;p+=4;mem+=8;object_refs+=1
+     if op==0x1c:assert obj(exports[ref-1][1])=="Function";args(depth)
+     else:assert exports[ref-1][3]==r and obj(exports[ref-1][1]).endswith("Property")
+    elif op in (0x1b,0x37,0x21):
+     fname();name_refs+=1
+     if op!=0x21:args(depth)
+    elif op==4:assert obj(cl)=="Function";expr(depth+1)
+    elif op in (8,11,0x17,0x25,0x26,0x27,0x28,0x2a):pass
+    elif op==0x0c:
+     assert obj(cl)=="State" and not depth and not has_labels and mem==struct.unpack_from("<H",b,48+data+4)[0];has_labels=True;label_start=mem-1
+     while True:
+      label,num=fname();target=struct.unpack_from("<I",code,p)[0];p+=4;mem+=4
+      if label=="None":assert not num and target==65535;break
+      assert target<memory;targets.append(target);labels+=1
+    elif op==0x53:assert not depth and p==len(code);ended=True
+    else:
+     raise ValueError("unqualified startup opcode")
+   while p<len(code):expr()
+   assert ended and p==data and mem==memory and all(t<label_start and t in boundaries for t in targets) and (obj(cl)!="State" or has_labels)
+   expected.append(f"B {r} {obj(outer)} {n} {data} {memory} {tokens} {object_refs} {name_refs} {labels} {native} "+hashlib.sha256(code).hexdigest())
+   totals["methods"]+=1;totals["stored_bytes"]+=data;totals["memory_bytes"]+=memory;totals["tokens"]+=tokens;totals["object_refs"]+=object_refs;totals["name_refs"]+=name_refs;totals["labels"]+=labels;totals["native_calls"]+=native
+  expected.append(f"P {totals['methods']}")
+ elif defaults:
   for r in sorted(children[0]):
    if obj(r) not in selected or exports[r-1][1]:continue
    n,_,_,_,size,at=exports[r-1];ref=struct.unpack_from("<i",read(at,size),size-4)[0]

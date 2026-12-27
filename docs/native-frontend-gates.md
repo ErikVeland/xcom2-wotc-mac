@@ -169,3 +169,27 @@ synthetic rejection tests and default-reference/valid-tag fixture passed on
 both architectures. This is a bounded real object-state input profile, not
 object construction, property inheritance/config overrides, script VM,
 native methods or graphics/UI implementation. Those remain needed.
+
+## First actual startup instruction envelopes
+The four real script records XComStartupGameInfo::InitGame/PendingMatch
+and XComMainMenuGame::InitGame/PendingMatch pass a strictly bounded native
+instruction-envelope parser and independent Python parser on both architectures.
+Each InitGame is 19 serialized / 31 memory bytes, 7 tokens, 3 validated object
+references (including a genuine out-variable field); each PendingMatch is
+37/37 bytes, 5 tokens, one validated name ref and one label. Both actual state
+label tables begin after opcode at memory 11, state header offset 12; label
+target zero is a verified instruction boundary before the table, sentinel
+65535 and terminal EndOfScript are exact. Aggregate 112 serialized /
+136 memory bytes, 24 tokens, 6 object references, 2 name references, 2 labels,
+zero direct native calls in these four envelopes. Byte-identical ordered
+independent witness SHA256:
+11e037fda783966859ba74f52fc3a1f7563cfb4ca18e55b3cd05e18a4aa51266.
+Both architecture 6 malformed instruction fixtures pass (including refusal of
+unsupported native opcodes and labels targeting table data). These are static
+instruction boundaries, reference and call-expression nesting checks only;
+neither expressions nor dispatch were executed. The larger 201-function
+frontend method corpus has not been opcode-qualified. No virtual call
+resolution, native binding, call frames, state transition runtime, or genuine
+menu UI execution. Next gate: qualify called superclass/methods and build
+bounded VM semantics plus real UObject state transitions, preserving native
+service boundaries rather than substituting a menu mock.
