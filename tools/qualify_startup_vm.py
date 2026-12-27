@@ -2,7 +2,7 @@
 """Private actual-data VM harness; independent physical wrapper byte oracle,
 class/function/path lookup, no game process and no native behavior fabricated."""
 import collections,hashlib,pathlib,struct,subprocess,sys
-from qualify_cross_package import ansi,import_path,metadata,CLASS
+from qualify_cross_package import ansi,import_path,metadata,read_name,CLASS
 from qualify_wotc_metadata import EXPECTED
 root,reader,decoder=map(pathlib.Path,sys.argv[1:])
 profile='(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read* (subpath "/Users/veland") (subpath "/Volumes/Media") (subpath "/Volumes/Games/SteamLibrary"))'
@@ -17,6 +17,10 @@ class Source:
   hdr=struct.unpack_from("<I",self.block(0),8)[0];h=self.read(0,hdr);self.im,self.ex=metadata(h)
   units=struct.unpack_from("<i",h,12)[0];q=16+abs(units)*(2 if units<0 else 1)
   _,nn,no,ne,eo,ni,io,dep,*_=struct.unpack_from("<I11i",h,q)
+  self.names=[];at=no
+  for _ in range(nn):
+   n,at=read_name(h,at);self.names.append(n);at+=8
+  assert at==io
   self.extents={};self.sup={};self.children=collections.defaultdict(list);p=eo
   for r in range(1,ne+1):
    self.sup[r]=struct.unpack_from("<i",h,p+4)[0];size,off,flags,net=struct.unpack_from("<4i",h,p+32);self.extents[r]=(off,size);p+=68+4*net
@@ -79,6 +83,34 @@ for name in ("XComStartupGameInfo","XComMainMenuGame"):
  cls=child((2,0),name,"Class");entry=child(cls,"InitGame","Function");state=child(cls,"PendingMatch","State")
  expected += ["H "+qualified(cls)+" -> "+qualified(sup(cls)),"S "+qualified(entry)+" -> "+qualified(sup(entry))+" -> "+qualified(sup(sup(entry))),"S "+qualified(state)+" -> "+qualified(sup(state))]
  match=method(cls,state,"StartMatch");expected.append("V "+(qualified(match) if match else "unresolved"))
+# Independent exact nested assignment/conditional operands and formal types.
+engine=child((1,0),"GameInfo","Class");engine_init=child(engine,"InitGame","Function")
+core_obj=child((0,0),"Object","Class");clamp=child(core_obj,"Clamp","Function")
+engine_state=child(engine,"PendingMatch","State");start=child(engine_state,"StartMatch","Function")
+def formals(r):
+ s=sources[r[0]];b=s.payload(r[1]);ref=struct.unpack_from("<i",b,24)[0];args=[];ret=[]
+ while ref:
+  e=s.ex[ref];k=kind(r[0],ref);body=s.payload(ref);nxt,dim,flags=struct.unpack_from("<iiQ",body,12)
+  if flags&0x80:
+   assert dim==1
+   if flags&0x400:ret.append((symbol(k[1]),bool(flags&0x100)))
+   else:args.append((symbol(k[1]),bool(flags&0x100)))
+  ref=nxt
+ return args,ret
+clamp_bytes=sources[0].payload(clamp[1]);d=struct.unpack_from("<i",clamp_bytes,44)[0];token,prec,flags=struct.unpack_from("<HBI",clamp_bytes,48+d)
+assert token==251 and flags&0x400 and formals(clamp)==([("IntProperty",False)]*3,[("IntProperty",True)])
+s=sources[1];b=s.payload(engine_init[1]);z=b[48:48+struct.unpack_from("<i",b,44)[0]]
+assert z[0:2]==bytes((0x0f,0x01))
+dest=resolve(1,struct.unpack_from("<i",z,2)[0]);assert kind(*dest)==(ansi("Core"),ansi("IntProperty"))
+assert z[6:8]==bytes((251,0x1b));index,instance=struct.unpack_from("<ii",z,8);assert instance==0
+option=method(engine,None,symbol((s.names[index],instance)));assert formals(option)==([("StrProperty",False),("StrProperty",False),("IntProperty",False)],[("IntProperty",True)])
+assert z[16]==0 and z[21]==0x1f
+null=z.index(0,22);assert z[null+1]==1 and resolve(1,struct.unpack_from("<i",z,null+2)[0])==dest
+assert z[null+6:null+9]==bytes((0x16,0x25,0x01))
+maximum=resolve(1,struct.unpack_from("<i",z,null+9)[0]);assert kind(*maximum)==(ansi("Core"),ansi("IntProperty")) and z[null+13]==0x16
+code=s.payload(start[1])[48:];assert code[0]==7 and code[3:5]==bytes((0x2d,1))
+target=struct.unpack_from("<H",code,1)[0];cond=resolve(1,struct.unpack_from("<i",code,5)[0]);assert kind(*cond)==(ansi("Core"),ansi("BoolProperty"))
+deps=["T assignment dependency "+qualified(dest),"T virtual declaration "+qualified(option),"T native declaration "+qualified(clamp)+" index "+str(token),"T instance dependency "+qualified(maximum),"T conditional instance "+qualified(cond)+" target memory "+str(target)]
 pr=subprocess.Popen([str(reader)]+[str(s.path) for s in sources],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 try:
  out=[]
@@ -93,6 +125,7 @@ try:
   out.append(line)
   if line=="P":break
  assert [l for l in out if l.startswith(("H ","S ","V "))]==expected
+ assert [l for l in out if l.startswith(("T assignment dependency ","T virtual declaration ","T native declaration ","T instance dependency ","T conditional instance "))]==deps*2
  pr.stdin.close();assert pr.wait(timeout=10)==0
  for l in out:print(l)
  print("PASS actual byte input and independent exact hierarchy/method target lookup")

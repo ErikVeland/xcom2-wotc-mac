@@ -15,7 +15,8 @@ ScriptPackage fixture(bool unsupported){
  auto derived=base;put(derived,8,1);put(derived,16,8);put(derived,54,4);exp(7,0,0,1,derived);
  std::vector<uint8_t> def(12);put(def,4,16);exp(8,0,1,0,def);exp(9,0,2,0,def);
  auto ret=[&](int32_t sibling,int32_t child,int32_t friendly){std::vector<uint8_t> b(66);put(b,4,16);put(b,12,sibling);put(b,24,child);put(b,40,3);put(b,44,3);b[48]=0x04;b[49]=0x0b;b[50]=0x53;put(b,58,friendly);return b;};
- auto b=ret(0,6,10);if(unsupported)b[48]=0x70;exp(10,1,-2,0,b);
+ std::vector<uint8_t> b(77);put(b,4,16);put(b,24,6);put(b,40,22);put(b,44,14);
+ b[48]=0x0f;b[49]=0;put(b,50,7);b[54]=0;put(b,55,6);b[59]=unsupported?0x70:0x04;b[60]=0x0b;b[61]=0x53;put(b,69,10);exp(10,1,-2,0,b);
  auto param=[&](int32_t sibling,bool out){std::vector<uint8_t> p(48);put(p,4,16);put(p,12,sibling);put(p,16,1);put(p,20,out?0x180:0x80);return p;};
  exp(11,5,-4,0,param(7,false));exp(12,5,-4,0,param(0,true));
  std::vector<uint8_t> forward(82);put(forward,4,16);put(forward,12,11);put(forward,16,5);put(forward,24,9);put(forward,40,31);put(forward,44,19);
@@ -28,11 +29,11 @@ ScriptPackage fixture(bool unsupported){
 int main(){
  auto options=std::make_shared<std::string>("fixture"),err=std::make_shared<std::string>("sentinel");StartupArg args[]={{options,false},{err,true}};
  ScriptBindings b({fixture(false)});StartupVm vm(b);
- auto result=vm.run({0,2},std::nullopt,{0,8},args);assert(result.complete&&!result.stateStopped&&*err=="sentinel");
- assert(result.trace.size()==5&&result.trace[1]=="final Fixture.Base.Init");
+ auto result=vm.run({0,2},std::nullopt,{0,8},args);assert(result.complete&&!result.stateStopped&&*err=="fixture");
+ assert(result.trace.size()==6&&result.trace[1]=="final Fixture.Base.Init"&&result.trace[3]=="assign local Fixture.Base.Init.Error");
  auto wait=vm.run({0,2},ScriptRef{0,11},{0,11},{});assert(wait.complete&&wait.stateStopped);
  assert(wait.trace[1]=="virtual Fixture.Derived.Wait.Finish");
- ScriptBindings broken({fixture(true)});StartupVm trial(broken);auto block=trial.run({0,2},std::nullopt,{0,8},args);
+ *err="sentinel";ScriptBindings broken({fixture(true)});StartupVm trial(broken);auto block=trial.run({0,2},std::nullopt,{0,8},args);
  assert(!block.complete&&*err=="sentinel"&&block.blocker.find("unsupported opcode")!=std::string::npos);
  auto wrong=vm.run({0,1},std::nullopt,{0,8},args);assert(!wrong.complete);
  StartupArg bad[]={{options,false},{err,false}};auto direction=vm.run({0,2},std::nullopt,{0,8},bad);assert(!direction.complete);

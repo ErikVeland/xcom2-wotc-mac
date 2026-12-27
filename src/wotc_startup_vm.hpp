@@ -18,7 +18,7 @@ class StartupVm{
  size_t steps_=0;
  struct Frame{std::map<int32_t,StartupArg> locals;};
  static uint64_t flags(std::span<const uint8_t> b,const std::string& kind){
-  size_t expected=(kind=="StrProperty"||kind=="IntProperty")?48:kind=="ObjectProperty"?52:kind=="ClassProperty"?56:0;
+  size_t expected=(kind=="StrProperty"||kind=="IntProperty"||kind=="BoolProperty")?48:kind=="ObjectProperty"?52:kind=="ClassProperty"?56:0;
   require(expected&&b.size()==expected,"unqualified parameter/field type");
   Cursor c{b,16};require(c.u32()==1,"parameter dimension");uint64_t lo=c.u32(),hi=c.u32();return lo|(hi<<32);
  }
@@ -52,6 +52,24 @@ class StartupVm{
    auto s=bindings_.super(current);if(!s)return false;current=*s;
   }
  }
+ // Verify exact native declaration identity and formal directions; this
+ // deliberately does not install a native implementation.
+ void signature(ScriptRef fn,std::span<const std::string> types,bool intReturn){
+  const auto&m=bindings_.package(fn.source).meta;auto bytes=bindings_.payload(fn);
+  auto f=read_frontend_field(m,fn.object,bytes);size_t n=0;bool ret=false;
+  std::set<int32_t> seen;
+  for(auto r=f.children;r;){
+   require(seen.insert(r).second&&seen.size()<=64,"expression signature bound");
+   auto b=bindings_.payload({fn.source,r});auto d=read_frontend_field(m,r,b);
+   auto k=object_name(m,m.object(r).cls);auto fl=flags(b,k);
+   if(fl&0x80){
+    if(fl&0x400){require(!ret&&intReturn&&k=="IntProperty"&&(fl&0x100),"expression return signature");ret=true;}
+    else {require(n<types.size()&&k==types[n]&&!(fl&0x100),"expression input signature");++n;}
+   }
+   r=d.next;
+  }
+  require(n==types.size()&&ret==intReturn,"expression signature count");
+ }
  void execute(ScriptRef method,std::span<const StartupArg> args,size_t depth){
   require(depth<16,"VM call depth");
   auto path=bindings_.qualified(method);result_.trace.push_back("enter "+path);
@@ -74,6 +92,13 @@ class StartupVm{
   auto call_args=[&](){std::vector<StartupArg> result;
    while(true){c.need(1);if(c.b[c.p]==0x16){byte();break;}require(result.size()<32,"argument limit");result.push_back(get_arg());}
    return result;};
+  auto instance=[&](const char* kindName){
+   require(byte()==0x01,"instance field expression");
+   auto r=object();auto target=bindings_.resolve(method.source,r);
+   require(target&&bindings_.is_kind(*target,kindName),"instance field type");
+   auto owner=bindings_.resolve(target->source,bindings_.object(*target).outer);
+   require(owner&&ancestor(*owner,cls_,"Class"),"instance field ancestry");return *target;
+  };
   while(c.p<c.b.size()){
    require(++steps_<=1024,"VM instruction budget");auto pos=c.p;auto op=byte();
    if(op==0x1c||op==0x1b){
@@ -92,6 +117,46 @@ class StartupVm{
     }
     auto arguments=call_args();result_.trace.push_back(std::string(op==0x1c?"final ":"virtual ")+bindings_.qualified(*target));
     execute(*target,arguments,depth+1);
+   }else if(op==0x0f){
+    c.need(1);
+    if(c.b[c.p]==0){
+     byte();auto ref=object();auto dest=frame.locals.find(ref);
+     require(dest!=frame.locals.end()&&dest->second.cell,"unbound string assignment target");
+     auto value=get_arg();require(!value.out,"assignment value is out reference");
+     *dest->second.cell=*value.cell;
+     result_.trace.push_back("assign local "+bindings_.qualified({method.source,ref}));
+    }else{
+     auto destination=instance("IntProperty");
+     require(byte()==0xfb,"unqualified instance assignment expression");
+     auto core=bindings_.root_class(0,"Object");require(core.has_value(),"Core.Object class");
+     auto clamp=bindings_.child(*core,ExactName::ansi("Clamp"),"Function");
+     require(clamp.has_value(),"native Clamp declaration");
+     auto native=read_frontend_field(bindings_.package(clamp->source).meta,clamp->object,bindings_.payload(*clamp));
+     require(native.nativeToken==251&&(native.funcFlags&0x400),"native index/flag mismatch");
+     const std::string ints[]={"IntProperty","IntProperty","IntProperty"};signature(*clamp,ints,true);
+     require(byte()==0x1b,"unqualified Clamp first argument");
+     auto n=fname();auto option=bindings_.method(cls_,state_,n);require(option.has_value(),"option method binding");
+     require(n==ExactName::ansi("GetIntOption"),"unqualified option method");
+     const std::string opts[]={"StrProperty","StrProperty","IntProperty"};signature(*option,opts,true);
+     auto arg=get_arg();require(!arg.out,"option argument direction");
+     require(byte()==0x1f,"unqualified option string constant");
+     uint32_t length=0;while(byte()){require(++length<=1024,"option string bound");}
+     auto current=instance("IntProperty");require(current==destination,"unexpected option fallback field");
+     require(byte()==0x16&&byte()==0x25,"option/clamp argument terminator");
+     auto maximum=instance("IntProperty");require(byte()==0x16,"clamp argument terminator");
+     result_.trace.push_back("assignment dependency "+bindings_.qualified(destination));
+     result_.trace.push_back("virtual declaration "+bindings_.qualified(*option));
+     result_.trace.push_back("native declaration "+bindings_.qualified(*clamp)+" index 251");
+     result_.trace.push_back("instance dependency "+bindings_.qualified(maximum));
+     throw std::runtime_error("unconstructed instance values and unimplemented native Clamp: "+path+" @"+std::to_string(pos));
+    }
+   }else if(op==0x07){
+    auto lo=byte(),hi=byte();uint32_t target=uint32_t(lo)|(uint32_t(hi)<<8);
+    require(target<f.scriptMemory,"conditional target range");
+    require(byte()==0x2d,"unqualified bool expression");
+    auto condition=instance("BoolProperty");
+    result_.trace.push_back("conditional instance "+bindings_.qualified(condition)+" target memory "+std::to_string(target));
+    throw std::runtime_error("unconstructed instance boolean: "+bindings_.qualified(condition));
    }else if(op==0x04){
     require(kind=="Function"&&byte()==0x0b&&byte()==0x53&&c.p==c.b.size()&&mem==f.scriptMemory,"unqualified void return");
     result_.trace.push_back("return "+path);return;
