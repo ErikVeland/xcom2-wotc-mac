@@ -1167,3 +1167,38 @@ No original fragment shader has been executed: imported default textures
 and runtime material render-proxy/uniform contexts, pixel instructions,
 constant-buffer variables, sampler state and lighting still require
 qualification. No game launch, original files changed, or fake menu.
+
+### Actual compiled floor pixel texture fallback resources
+
+The installed cooked XComGame package, not the matching Materials_SF
+filename or startup map, uniquely owns exact typed Materials.DevTextures
+and Materials.Approved exports. Full mixed signed reference owner paths
+(including numbered FNames) resolve actual floor MIC Parent -286 to
+XComGame #163206 Props_SD_Opaque. The original FMaterial resource table
+has 10 entries, all six imported texture references resolve uniquely
+in XComGame, three local textures retained, one explicit null retained.
+
+Native original texture expression serialization and virtual dispatch
+were pinned independently: FMaterialInstanceConstantResource checks
+its exact named direct overrides then delegates to parent's render proxy;
+FDefaultMaterialInstance's texture query returns false with a valid
+material resource and otherwise delegates to the engine fallback proxy.
+The compiled expression then uses its FMaterial texture-index array.
+Hence for the declared valid selected material resource (not a live
+observed renderer), index 0 resolves Materials.DevTextures.Nrm16
+XComGame #165779, and index 2 resolves Materials.DevTextures.EmsOpc
+#165772. Parent editor Damage_Normal and Damage_Diffuse connect to
+separate Brick_Rubble_A texture nodes; these are not silently substituted
+for the compiled resource-index fallback. The true active runtime
+render-proxy/material-resource validity and sampler state are still
+unobserved.
+
+Both fallback mips are exact original 256x256 PF_BC5 payloads of 65,536
+bytes, recovered from installed Lighting and World TFC files using the
+private standalone decoder and independently compared byte-for-byte.
+Native ARM64 and independent Python agree exactly, witness SHA256
+517a0bbcd348b2c2c43234d6c4af8fa7f13d769dbfab3454fd651bde4d3f3892.
+The native binary proof covers 106 exact exports and 121 pinned ranges.
+Raw BC5 support is opt-in; its GPU texture format/colour interpretation
+and sampler state are not yet claimed. No original fragment execution,
+game launch, original changes or fake menu.

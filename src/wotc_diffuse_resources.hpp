@@ -61,7 +61,7 @@ inline DiffuseMaterial diffuse_material(const PackageMetadata&m,int32_t material
 }
 struct TextureMip{int32_t ref=0;uint32_t width=0,height=0,index=0,flags=0,packed=0,offset=0,raw=0,blockBytes=0;bool srgb=true;std::string cache,format;std::vector<uint8_t> data;};
 using TextureDecode=std::function<std::vector<uint8_t>(const std::string&,uint64_t,std::span<const uint8_t>,size_t)>;
-inline TextureMip selected_diffuse_mip(const PackageMetadata&m,int32_t ref,std::span<const uint8_t> bytes){
+inline TextureMip selected_diffuse_mip(const PackageMetadata&m,int32_t ref,std::span<const uint8_t> bytes,bool allowBC5=false){
  require(ref>0&&resource_kind(m,ref)=="Texture2D"&&bytes.size()==m.object(ref).size&&bytes.size()<=4u*1024*1024,"texture object extent");
  TextureMip out;out.ref=ref;Cursor c{bytes,4};uint32_t sx=0,sy=0;std::set<std::string> seen;
  for(auto t:resource_tags(m,c)){
@@ -70,7 +70,7 @@ inline TextureMip selected_diffuse_mip(const PackageMetadata&m,int32_t ref,std::
    require(t.kind==(t.field=="Format"?"ByteProperty":"NameProperty")&&t.data.size()==8&&seen.insert(t.field).second,"texture format/cache tag");Cursor v{t.data};auto n=resource_name(m,v);require(!n.instance,"texture format/cache number");(t.field=="Format"?out.format:out.cache)=ascii_name(m,n);
   }else if(t.field=="SRGB"){require(t.kind=="BoolProperty"&&t.data.size()==1&&t.data[0]<=1&&seen.insert(t.field).second,"texture SRGB tag");out.srgb=t.data[0];}
  }
- require(sx>0&&sy>0&&sx<=16384&&sy<=16384&&(out.format=="PF_DXT1"||out.format=="PF_DXT5"),"unqualified diffuse format/dimensions");
+ require(sx>0&&sy>0&&sx<=16384&&sy<=16384&&(out.format=="PF_DXT1"||out.format=="PF_DXT5"||(allowBC5&&out.format=="PF_BC5")),"unqualified diffuse format/dimensions");
  out.blockBytes=out.format=="PF_DXT1"?8:16;
  require(c.u32()==0&&c.u32()==0&&c.u32()==0,"Texture2D uncooked source art");auto sourceOffset=c.u32();require(sourceOffset==m.object(ref).offset+c.p,"texture source art logical extent");
  auto count=c.u32();require(count>0&&count<=16,"texture mip count");
@@ -93,6 +93,8 @@ inline std::string texture_cache_file(const std::string& token){
  if(token=="World_XPACK_")return "world_xpack_.tfc";
  if(token=="World-a_XPACK_")return "world-a_xpack_.tfc";
  if(token=="Textures_XPACK_")return "textures_xpack_.tfc";
+ if(token=="Lighting")return "lighting.tfc";
+ if(token=="World")return "world.tfc";
  throw std::invalid_argument("unqualified TextureFileCacheName");
 }
 inline void decode_diffuse_cache(TextureMip&tex,const std::string& directory,std::map<std::string,std::unique_ptr<OpenedPackage>>&files,const TextureDecode& decode){

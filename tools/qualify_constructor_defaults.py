@@ -160,6 +160,8 @@ expected.update({'__ZN21FUniformExpressionSet9SerializeER8FArchive': 4309647472,
 ranges.update({'9c2260:9c2320': 'a678d9149cf1e86f5744ae1c3f87fb386c360ccadddf8a8407ac6e1a7d54a428', 'e00070:e0012b': 'f6ef302596902c43d2cbb48e1766a9c151f06d2b332b63a2bd4e619752f0357d', 'e0012b:e00206': 'e766ff3cc194faa5825a50d8aac2f4dfba46af10333a5cc016e8651a4c2e846f', 'e04b15:e04b7b': 'd7c89567b0d22d52fbf08950cfc6df94f347ed616d4962515f99d531d346447e', 'e04b80:e04bda': '03a83e60609aeb5ce078215619536eeeb56ba40104564ad06cd41ec3339e9aa1', 'df268e:df269a': '61cc54ed760e603d03fe7be9dd1fd76972a745ea44c94ad249151d35e0dcaf8a'})
 expected.update({'__ZN25FMaterialShaderParameters4BindERK19FShaderParameterMap16EShaderFrequency': 4305169296, '__ZN30FMaterialPixelShaderParameters4BindERK19FShaderParameterMap': 4305171616})
 ranges.update({'9bab90:9bb3c0': '15584ef39e708395e97092d8a69e580d101b30040e07fd1aa3f8cb7607fadf3f', '9bb4a0:9bb8d0': '0984691c635895ec60b098b0d6995aa3517398a9cb60d84ffd3beb189d21cc60'})
+expected.update({'__ZNK33FMaterialInstanceConstantResource15GetTextureValueE5FNamePPK8FTextureRK22FMaterialRenderContext': 4309599584, '__ZN9UMaterial24GetTextureParameterValueE5FNameRP8UTexture': 4296914624, '__ZN42FMaterialUniformExpressionTextureParameter24SerializationConstructorEv': 4309667424, '__ZTI42FMaterialUniformExpressionTextureParameter': 4348733216, '__ZTI24FDefaultMaterialInstance': 4348386128})
+ranges.update({'e04e60:e04eab': '9c500681d2d157086c2cb8dd5728ec6f4a5a391831f8473ac9ef790e7b796f42', 'e1a870:e1a940': '76cb2d93554add6b5eaa88a1aae9dc5bb9d0119b16a2ff76ad7cc8131ba1557e', 'df4560:df46a3': '28022659bd801f3948ea3efa7f542fe2c52f02c02827adc6a801ae8a15c46c14', '219280:21930e': '1f1ecdf76a620a599efc0b1e99c8304910f3d4f2dafcc27a12bbcd152a3b3ed1', '1db6c0:1db775': '011bb914bcf0bf9fff074ead873ec1d79c1b4bf1253a2fa6b36595e153d75007', 'e01370:e015c0': 'baef24b9b9dcad77546cee12525a491deba317a404e3c68ef5337f7653347bf8'})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -277,4 +279,10 @@ with open(binary,"rb") as f:
  assert call(0x9bb4bc)==expected["__ZN25FMaterialShaderParameters4BindERK19FShaderParameterMap16EShaderFrequency"]
  for offset,name in ((0x29bcb66,"Uniform%sVector_%u"),(0x29bcb8c,"%sTexture2D_%u"),(0x29bcbaa,"%sTexture2D_%u_Sampler")):
   assert m[offset:offset+2*(len(name)+1)].decode("utf-16le")==name+"\0"
+ assert struct.unpack_from("<Q",m,0x301eea8)[0]==0x1033466a8
+ assert struct.unpack_from("<Q",m,0x33466b0)[0]==expected["__ZTI42FMaterialUniformExpressionTextureParameter"]
+ assert struct.unpack_from("<Q",m,0x33466e8)[0]==0x100e1a8b0
+ assert call(0xe1a890)==expected["__ZN33FMaterialUniformExpressionTexture9SerializeER8FArchive"]
+ assert struct.unpack_from("<Q",m,0x32f1ad0)[0]==expected["__ZTI24FDefaultMaterialInstance"]
+ assert struct.unpack_from("<Q",m,0x32f1af8)[0]==0x100219280
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")
