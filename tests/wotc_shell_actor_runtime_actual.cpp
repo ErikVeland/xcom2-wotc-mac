@@ -1,4 +1,4 @@
-#include "../src/wotc_shell_actor_runtime.hpp"
+#include "../src/wotc_shell_engine.hpp"
 #include "../src/wotc_logical_reader.hpp"
 #include <iostream>
 using namespace xcom_native;
@@ -25,6 +25,13 @@ int main(int argc,char**argv){
  auto payload=[&](int32_t r){auto&o=m.object(r);return map.read(o.offset,o.size);};
  auto roots=world_map_roots(m,payload);
  auto p=shell_environment_plan(m,roots,bindings);auto cs=actual_shell_local_classes(bindings);auto options=execute_mutator_option_gate(bindings,cs.shell,"");
+ auto path=std::filesystem::path(argv[4]).parent_path().parent_path();
+ EngineBootRuntime boot(bindings);auto engine=boot.begin(read_engine_class_layer(path.parent_path()/"engine/config/baseengine.ini"),read_engine_class_layer(path/"config/defaultengine.ini"));
+ auto eh=boot.getEngine(),rh=boot.red();auto& eo=boot.object(eh);auto& ro=boot.object(rh);
+ require(eh&&rh&&ro.outer==eh&&boot.redActivated()&&boot.scriptWarningFlags()==0x100000000000ull&&!boot.getContentManager(eh)&&!boot.complete()&&!engine.contentCandidate.handle&&engine.contentCandidate.outer==eh,"actual pending engine boot");
+ std::cout<<"E "<<eo.cls.object<<' '<<eo.cdo.object<<' '<<eo.defaults.size()<<' '<<eh.slot<<' '<<eo.outer.slot<<' '<<ro.cls.object<<' '<<ro.cdo.object<<' '<<rh.slot<<' '<<ro.outer.slot<<' '<<boot.redActivated()<<' '<<engine.content.object<<' '<<engine.contentCandidate.cdo.object<<' '<<engine.contentCandidate.defaults.size()<<' '<<engine.loadingEvents<<' '<<boot.getContentManager(eh).slot<<'\n';
+ std::cout<<"N 769 ScriptWarning "<<boot.scriptWarningFlags()<<'\n';
+ boot.rollback();require(!boot.getEngine()&&!boot.red()&&!boot.scriptWarningFlags(),"actual engine rollback");bool invalid=false;try{boot.object(eh);}catch(const std::exception&){invalid=true;}require(invalid,"engine handle invalidated");
  ShellActorRuntime runtime(bindings,m,roots);
  std::cout<<"W "<<roots.world<<' '<<roots.level<<' '<<roots.worldInfo<<' '<<runtime.actors()<<'\n';
  for(int i=0;i<1;++i){

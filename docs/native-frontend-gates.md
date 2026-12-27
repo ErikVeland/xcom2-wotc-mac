@@ -1659,3 +1659,68 @@ Engine singleton and XComContentManager source-backed ownership and
 resource lookup lifecycle, then the remaining sound PostBeginPlay
 and Init chain. GameInfo.GameReplicationInfo, GameClass,
 ReceivedGameClass and real local player remain unpublished.
+
+### Actual engine singleton boot prefix and content metadata closure
+
+The source-backed engine bootstrap now independently resolves the
+installed BaseEngine.ini Engine.GameEngine and DefaultEngine.ini
+XComGame.XComEngine override (declared installed defaults, not a live
+221-mod merged config). Original FEngineLoop::Init loads
+engine-ini:Engine.Engine.GameEngine, obtains native transient package,
+calls StaticConstructObject with that outer, then assigns GEngine;
+the actual UXComEngine virtual Init slot +0x398 and native GetEngine
+singleton wrapper are independently pinned. Since Core.Package's
+script CDO is absent, native Transient is an explicit already-existing
+scope identity, not an invented script CDO. The portable registry
+constructs the actual XComEngine class/default (119595/119596, 141
+inherited tags) under that scope and publishes a pending engine handle.
+Original XComEngine::Init tests the declared no-AutoTest branch, then
+constructs the actual RedScreenManager class (4487/4488, empty CDO)
+with engine as outer and sets bit0 at +0x60. The original native
+FName::StaticInit hardcodes ScriptWarning at index769, initial native
+flags zero, and the native RedScreen path sets
+0x100000000000 on this exact FNameEntry using SetFlags OR.
+The portable registry executes that bounded name-flag update.
+
+Next real native Engine initializer instruction is GetARandomSeed,
+followed by SetRandomSeeds and intervening original manager
+callbacks. It needs actual CDO fixed-seed field and host counter
+semantics; not substituted with a guessed seed or advanced through
+unknown callbacks. Engine remains pending. Actual GetEngine returns
+this registered portable object; GetContentManager virtual wrapper
+is pinned to UXComEngine's +0xcd8 read and returns null until the
+original allocation is reached. The source content construction plan
+resolves exact XComContentManager class/actual ContentManager pointer
+property, engine-owned outer, CDO 97301 with 18 tags, and the original
+later native StaticConstructObject / store +0xcd8 / Init sequence.
+It is an explicitly unallocated candidate; no content pointer is
+published early. Rollback clears both handles and ScriptWarning flags,
+and invalidates the generation before reuse.
+
+Actual ContentManager CDO includes 11 loading-event path references.
+All 11 seek-free package filenames are present. Initially, three
+Kraken 8c06 headers resolved exact Engine.AkEvent exports and eight
+tiny internal flag8 packages were blocked by 8c02 (LZB16) framing.
+Cross-agent local decoder qualification independently byte-compared
+all eight (9,866 decoded header-block bytes) with the installed
+x86 Oodle 2.5.0 reference, retaining the private sandboxed decoder
+contract; no protected audio data was played, fetched or reconstructed.
+With that verified decoder the metadata-only oracle now resolves
+10 exact package-root/Engine.AkEvent exports plus one exact seek-free
+import (-3, SoundBinks_X2031_BroadcastTheTruth.X2_031_BroadcastTheTruth)
+to unique startup.upk provider export 204, package root export 1006,
+header SHA 6157db9e5a2e2419ffeb9abdb5c903a4f26f69767adc0d843d8bc4ad54ca851a.
+All 11/11 actual event resource headers qualified, zero refused and
+zero ambiguous (one shared startup provider). Native ContentManager
+Init config tag registry, event-object loading/rooting, subsequent
+color palette/resource calls and later sound PreBeginPlay callback
+still need original semantics. No fake audio device or bank loading
+success is supplied.
+
+ARM64 actual independent source receipt:
+E 119595 119596 141 2 1 4487 4488 3 2 1 97300 97301 18 11 0
+N 769 ScriptWarning 17592186044416
+CONTENT_HEADER 11 11 {} 0 shared 1
+174 exact original export-trie symbols / 197 pinned installed ranges.
+The live original Engine, globally initialized world, published GRI
+ReceivedGameClass and playable main menu are not yet reached.

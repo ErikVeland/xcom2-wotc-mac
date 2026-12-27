@@ -155,6 +155,91 @@ pre=method(sc,None,"PreBeginPlay");assert qualified(parent_call(pre))=="Engine.A
 spc=code(pre).index(bytes.fromhex("192e"));assert spc==29
 assert count==teamcount==0 and cb.endswith(bytes.fromhex("3130040b53"))
 wanted.extend([f"G {handle+1} XComShellGRI {gnum} 2 0 3 {len(gf)} {spc} {count} {teamcount} {roster+3} 1", f"S {handle+2} XComTacticalSoundManager 2 {handle+1} {len(sf)} {banks}", f"X {roster+1} 0 1"])
+# Independent actual installed engine config layer, class CDOs and
+# native-owned content pointer declaration, without native audio loading.
+import re
+cfgroot=root.parent
+def key(path):
+ section=re.findall(r"(?m)^\[Engine\.Engine\]\s*$([\s\S]*?)(?=^\[|\Z)",path.read_text());assert len(section)==1
+ values=re.findall(r"(?m)^GameEngine\s*=\s*([^\r\n]+)",section[0]);assert len(values)==1;return values[0].strip()
+assert key(cfgroot.parent/"engine/config/baseengine.ini")=="Engine.GameEngine"
+assert key(cfgroot/"config/defaultengine.ini")=="XComGame.XComEngine"
+def overlay(cl):
+ fields={};chain=[];q=cl
+ while q:chain.append(q);q=sup(q)
+ for q in reversed(chain):
+  src=sources[q[0]];cdo=struct.unpack_from("<i",src.payload(q[1]),len(src.payload(q[1]))-4)[0]
+  fields.update({n:(k,v) for n,k,v in tags(src,src.payload(cdo))})
+ cd=struct.unpack_from("<i",sources[cl[0]].payload(cl[1]),len(sources[cl[0]].payload(cl[1]))-4)[0]
+ return cd,fields
+eng=child((2,0),"XComEngine","Class");red=child((2,0),"RedScreenManager","Class");cm=child((2,0),"XComContentManager","Class")
+ec,ef=overlay(eng);rc,rf=overlay(red);cc,cf=overlay(cm)
+assert not rf and "ContentManager" not in ef and "m_RedScreenManager" not in ef
+for name,target in [("ContentManager",cm),("m_RedScreenManager",red)]:
+ f=child(eng,name,"ObjectProperty");assert resolve(f[0],struct.unpack_from("<i",sources[f[0]].payload(f[1]),len(sources[f[0]].payload(f[1]))-4)[0])==target
+audio=cf["LoadingMovieAudioEventPaths"][1];n=struct.unpack_from("<i",audio)[0];assert n==11
+wanted.insert(0,f"E {eng[1]} {ec} {len(ef)} 2 1 {red[1]} {rc} 3 2 1 {cm[1]} {cc} {len(cf)} {n} 0")
+# Local metadata-only resource inventory for actual ContentManager::Init.
+# The private decompressor is sandboxed. No event payloads, audio files
+# or audio data are retained, played, reconstructed or fetched.
+wanted.insert(1,"N 769 ScriptWarning 17592186044416")
+from qualify_chunk_map import oracle
+ready=0;refused=collections.Counter();ambiguity=0;pos=4;shared=0
+def outer_metadata(path):
+ with path.open("rb") as f:
+  magic,bs,packed,raw=struct.unpack("<4I",f.read(16));assert magic==0x9e2a83c1 and bs==2097152 and raw<256*1024**2
+  rows=list(struct.iter_unpack("<II",f.read(8*((raw+bs-1)//bs))));assert sum(c for c,u in rows)==packed and sum(u for c,u in rows)==raw
+  out=bytearray();head=None
+  for c,u in rows:
+   p=subprocess.run(["/usr/bin/sandbox-exec","-p",profile,str(decoder),str(u)],input=f.read(c),capture_output=True,timeout=8)
+   assert not p.returncode and len(p.stdout)==u;out.extend(p.stdout)
+   if head is None:head=struct.unpack_from("<I",out,8)[0];assert 32<=head<=16*1024**2
+   if len(out)>=head:break
+ return metadata(out[:head]),hashlib.sha256(out[:head]).hexdigest()
+def exact_event(im,ex,package,obj):
+ matches=[]
+ for r,(outer,name,cls) in ex.items():
+  if name!=ansi(obj) or outer<=0:continue
+  owner,pname,pc=ex[outer]
+  if owner!=0 or pname!=ansi(package):continue
+  if import_path(im,pc)!=(ansi("Core"),ansi("Package")):continue
+  if import_path(im,cls)==(ansi("Engine"),ansi("AkEvent")):matches.append(r)
+ return matches
+
+for _ in range(n):
+ units=struct.unpack_from("<i",audio,pos)[0];pos+=4;assert units>0 and audio[pos+units-1]==0
+ path=audio[pos:pos+units-1].decode("ascii");pos+=units;package,obj=path.split(".")
+ eventfile=root/(package.lower()+"_sf.upk")
+ assert eventfile.is_file() and not eventfile.is_symlink()
+ hdr,blocks,delta=oracle(eventfile);flag,ns,header,firstl,firstp,*_=hdr;assert flag==8 and delta==16*ns
+ with eventfile.open("rb") as f:
+  prefix=f.read(firstp);units=struct.unpack_from("<i",prefix,12)[0];p=16+abs(units)*(2 if units<0 else 1);gen=struct.unpack_from("<i",prefix,p+64)[0];k=p+68+12*gen+8
+  buf=bytearray(prefix[:k+8]+prefix[k+8+16*ns:]);assert len(buf)==firstl
+  for lo,po,raw,packed in blocks:
+   if len(buf)>=header:break
+   assert lo==len(buf);f.seek(po);piece=f.read(packed);assert len(piece)==packed
+   if piece[:2] not in (bytes.fromhex("8c06"),bytes.fromhex("8c02")):
+    refused[piece[:2].hex()]+=1;break
+   proc=subprocess.run(["/usr/bin/sandbox-exec","-p",profile,str(decoder),str(raw)],input=piece,capture_output=True,timeout=8)
+   if proc.returncode:
+    if piece[:2]==bytes.fromhex("8c02"):refused[piece[:2].hex()]+=1;break
+    raise ValueError("qualified Kraken header refused")
+   assert len(proc.stdout)==raw;buf.extend(proc.stdout)
+  if len(buf)<header:continue
+  im,ex=metadata(buf[:header]);choices=exact_event(im,ex,package,obj)
+  if len(choices)==1:ready+=1;continue
+  # Exact seek-free import may have an already resident startup provider.
+  # Resolve only the specific full package/object/class path, never a
+  # guessed name or alias. Both provider tables remain metadata-only.
+  required=(ansi(package),ansi(obj));imports=[r for r,(outer,name,cl) in im.items() if cl==(ansi("Engine"),ansi("AkEvent")) and import_path(im,r)==required]
+  if not choices and len(imports)==1:
+   (si,se),digest=outer_metadata(root/"startup.upk")
+   owner=exact_event(si,se,package,obj)
+   if len(owner)==1:
+    ready+=1;shared+=1;print("CONTENT_SHARED",package,obj,imports[0],owner[0],digest,flush=True);continue
+  ambiguity+=1;print("CONTENT_UNRESOLVED",package,obj,choices,flush=True)
+assert pos==len(audio) and ready+sum(refused.values())+ambiguity==n
+print("CONTENT_HEADER",n,ready,dict(refused),ambiguity,"shared",shared,flush=True)
 pr=subprocess.Popen([str(reader),*[str(s.path) for s in sources],str(mapped.path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 try:
  seen=[]
@@ -170,7 +255,7 @@ try:
     raw=pr.stdout.read(c);source.f.seek(po);assert raw==source.f.read(c);out=source.block(j)
    pr.stdin.write(b"OK\n"+out);pr.stdin.flush();continue
   print(line,flush=True)
-  if line.startswith(("W ","A ","O ","G ","S ","X ")):seen.append(line)
+  if line.startswith(("E ","N ","W ","A ","O ","G ","S ","X ")):seen.append(line)
   if line=="P":break
  pr.stdin.close();assert pr.wait(timeout=10)==0;assert seen==wanted,(seen,wanted)
  print("PASS source registry, actual environment actor and pending GRI callback/rollback")

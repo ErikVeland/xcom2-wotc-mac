@@ -242,6 +242,32 @@ ranges.update({
 ranges.update({"1000ab0:1000f20":"872c0a801af7dfdc4b4a1963110aef760c0be27d47ce982c2095ba493f79d39d","409990:409b40":"d846b6d4bc142343fb5136c3b71395387b0f9506a6e922f526aa67ab0f5d9901"})
 ranges.update({"b5c770:b5c861":"b9206c5bc3e1f40664b706f922e5b54a1cbabc9c035d9d8fec209f01143a186b","b6ec20:b6eca0":"31f0f65b7868c3bb98b540bde6defaeb2cd70527796091d8efbb68514476b802"})
 expected.update({"__ZN6AActor17execDynamicActorsER6FFramePv":0x101000ab0,"__ZN7UObject15execLess_IntIntER6FFramePv":0x100b5c770,"__ZN7UObject18execDynArrayLengthER6FFramePv":0x100b6ec20})
+
+ranges.update({
+"53308a:533105":"919827e1b6ce21ec7269c32f7ceac85add0ccf3eeae38fe0ea26f2e356a59847",
+"53335d:5333c4":"106d00fbc290b806e077d105cc13652db48636f690bb10e94f14354a70f18c62",
+"11c3c0:11c3cd":"6202e3f3ba856b1d83a7fa132c5a5d459f79ae9a409da1dfff0b529195618676",
+"54d7c0:54d82c":"9805a997d1dc064be43b69040b45d44d062cfac5a05b04d9b92aa15b7ec00f4f",
+"54cae0:54cb5d":"2711b1547982506ad86ee871107a3efb0c474779b4aaaaf574cabe730bf96c7a",
+"d45d30:d45d63":"6d451dc29dc0da9a04f6d48f346c025020cbf3bcbed1092f3180ac3af9157514",
+"d46095:d46109":"acde2db3a61569a7b78b8853866d3cafa8314f640a4fee80a996f14bff7927be",
+"d46109:d46189":"530a4606dce7e0afe1279d780075cda4125cb87ededc72cd1f18201d275cabdb",
+"d4657e:d465ca":"809c1bd9d3d25c301508900f38a1fd598ffb060a3284ab9acfbded56936cabad",
+"d4ddf0:d4ddfd":"aee4f7855104e1a70caf3efd5ee3a4049bcf1c87c189bf7860b056dc9c6841fe",
+"d105b0:d107d9":"0e2a78dad42c019177aa56b9207ab2a1d4e91203328737ee8e480d62805ca243",
+"120d10:120d19":"8dca7f43ea19a457d435c264922d7caeb7aae709f6da1f69fd3cd1410c5bb4ec",
+"d107f0:d1090d":"b26dcb8fb3bfbf3c8fc5921cbb2bd197499930d08a3d9447d932a2e7800a65cb"})
+expected.update({
+"__ZN11FEngineLoop4InitEv":0x100532ec0,"__ZN7UObject15StaticLoadClassEP6UClassPS_PKDsS4_jP11UPackageMap":0x10014bba0,
+"__ZN7UObject19GetTransientPackageEv":0x10011c3c0,"__ZN7UObject16GObjTransientPkgE":0x1034d7b08,
+"__ZN8UPackage18PrivateStaticClassE":0x1035f7d10,"_GEngine":0x1035cd268,
+"__ZN7UEngine13execGetEngineER6FFramePv":0x10054d7c0,"__ZN7UEngine21execGetContentManagerER6FFramePv":0x10054cae0,
+"__ZN11UXComEngine4InitEv":0x100d45d30,"__ZN11UXComEngine17GetContentManagerEv":0x100d4ddf0,
+"__ZTV11UXComEngine":0x1031775b8,"__ZN17URedScreenManager18PrivateStaticClassE":0x1035f2920,
+"__ZN19UXComContentManager18PrivateStaticClassE":0x1036144b0,"__ZN19UXComContentManager4InitEv":0x100d105b0,
+"__ZN10FNameEntry8SetFlagsEy":0x100120d10})
+ranges.update({"124054:124074":"c131a1c545572d5a770df494b6dd62464f973d332346dff29fff4f99ad723e80","126a07:126a70":"1272226fb41dbf8631fc0b5882c3a672e0db13bdc02a1e9ad1b9151458dd011e"})
+expected.update({"__ZN5FName10StaticInitEv":0x100122140,"__ZN5FName8HardcodeEP10FNameEntry":0x100120d20})
 expected.update({"__ZN6AActor29SetCollisionFromCollisionTypeEj":0x100ecfe30,
 "__ZN7UObject15execNot_PreBoolER6FFramePv":0x100b5e060,
 "__ZN7UObject19execNotEqual_IntIntER6FFramePv":0x100b5c220})
@@ -288,10 +314,11 @@ with open(binary,"rb") as f:
   length,p=uleb(p);term=p;assert term+length<end
   if length and name in expected:
    flags,q=uleb(term);assert flags&0x1b==0;address,q=uleb(q);assert q<=term+length
+   assert name not in found or found[name]==0x100000000+address
    found[name]=0x100000000+address
   p=term+length;children=m[p];p+=1
   for _ in range(children):
-   stop=m.find(b"\0",p,end);assert p<stop
+   stop=m.find(b"\0",p,end);assert p<=stop and (p<stop or name in expected)
    edge=m[p:stop].decode("ascii");child,p=uleb(stop+1);full=name+edge
    if any(k.startswith(full) for k in expected):todo.append((off+child,full,parents|{node}))
  assert found==expected,(set(expected)-set(found),found)
@@ -393,4 +420,22 @@ with open(binary,"rb") as f:
  assert 0x10006b241+struct.unpack_from("<i",m,0x6b23d)[0]==expected["_ENGINE_Login"] and 0x10006a8ed+struct.unpack_from("<i",m,0x6a8e9)[0]==expected["_ENGINE_PostLogin"]
  assert call(0x11f9dd7)==expected["__ZN6UState9SerializeER8FArchive"]
  assert call(0x67afb)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
+ assert call(0x5330c1)==expected["__ZN7UObject15StaticLoadClassEP6UClassPS_PKDsS4_jP11UPackageMap"]
+ assert call(0x5330c9)==expected["__ZN7UObject19GetTransientPackageEv"]
+ assert call(0x5330f6)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
+ assert 0x100533102+struct.unpack_from("<i",m,0x5330fe)[0]==expected["_GEngine"]
+ key="engine-ini:Engine.Engine.GameEngine"
+ assert m[0x299b2a0:0x299b2a0+2*(len(key)+1)].decode("utf-16le")==key+"\0"
+ assert struct.unpack_from("<Q",m,0x31775b8+16+0x398)[0]==expected["__ZN11UXComEngine4InitEv"]
+ assert struct.unpack_from("<Q",m,0x31775b8+16+0x2b0)[0]==expected["__ZN11UXComEngine17GetContentManagerEv"]
+ assert 0x10054d824+struct.unpack_from("<i",m,0x54d820)[0]==expected["_GEngine"]
+ assert m[0xd4ddf4:0xd4ddfb]==bytes.fromhex("488b87d80c0000")
+ assert call(0xd460db)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
+ assert m[0xd460e0:0xd460eb]==bytes.fromhex("498986880d000080486001")
+ assert call(0xd46184)==expected["__ZN10FNameEntry8SetFlagsEy"]
+ assert call(0xd465b6)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
+ assert m[0xd465bb:0xd465c2]==bytes.fromhex("498986d80c0000") and call(0xd465c5)==expected["__ZN19UXComContentManager4InitEv"]
+ assert m[0x28c85c8:0x28c85d6]==b"ScriptWarning\0" and struct.unpack_from("<I",m,0x12405c)[0]==769
+ assert call(0x12406f)==expected["__ZN5FName8HardcodeEP10FNameEntry"]
+ assert m[0x126a1b:0x126a23]==bytes.fromhex("49c7042400000000")
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")
