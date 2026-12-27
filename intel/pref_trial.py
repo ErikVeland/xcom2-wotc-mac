@@ -59,6 +59,12 @@ def busy_now():
     return busy(subprocess.run(['/bin/ps', '-Ao', 'pid=,pcpu=,comm='], capture_output=True, text=True, check=True).stdout)
 
 
+def describe(pid):
+    """A process's full command and what started it, since a name like `git` alone does not say whose it is."""
+    field = lambda name, of: subprocess.run(['/bin/ps', '-o', f'{name}=', '-p', of], capture_output=True, text=True).stdout.strip()
+    return f"{field('command', str(pid))[:200]}\n      started by {field('command', field('ppid', str(pid)) or '1')[:120]}"
+
+
 def quiet_the_mac():
     """End known background hogs. Name anything else, which may hold unsaved work, and let the person decide."""
     for _ in range(3):
@@ -70,7 +76,9 @@ def quiet_the_mac():
             subprocess.run(['/bin/kill', str(pid)], check=False)
         time.sleep(5)
     while left := busy_now():
-        print('Still busy: ' + ', '.join(f'{name} ({cpu:.0f}%, pid {pid})' for pid, cpu, name in left))
+        print('Still busy:')
+        for pid, cpu, _ in left:
+            print(f'  {cpu:.0f}% pid {pid}: {describe(pid)}')
         answer = input('Quit these, then press Return to check again. Type RUN to test anyway, or STOP: ').strip().upper()
         if answer == 'STOP':
             raise SystemExit('Stopped. The game was not started.')
