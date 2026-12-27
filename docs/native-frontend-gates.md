@@ -753,3 +753,56 @@ XPACK_Shell_Intro daec8b875d36beceb073337a5310ba39d6899c1667e1ec5ecabba59ead2684
 Reproduce with inspect_world_graph.py against installed cooked package
 root, private decoder, architecture-specific probe and pinned executable.
 No game launch, original edits, live actors or actual menu claim.
+
+### Native component preload arena (actual startup maps)
+
+An original ARM64 C++ preload arena now retains actual actor-owned
+Core.Component subclass records, with exact owner, class, CDO, tagged
+property declaration and copied value bytes. It is distinct from a live
+original engine object: it performs no native constructor side effects,
+component attachment or renderer allocation. It does not convert missing
+or unqualified state into defaults.
+
+The actual UComponent::PreSerialize native export is 0x100b64630, with
+archive calls at 0x100b6464e and 0x100b64685 on the template/object and
+conditional name fields; the retained fixture's first serialized 32-bit
+word is zero, and its second 32-bit word is preserved without claiming
+unqualified meaning. The original StaticMeshComponent and
+SkeletalMeshComponent Serialize entries are 0x1006e2440 and 0x1006a6000.
+The installed binary proof now checks 49 export identities and 41
+instruction ranges. Nonzero serialized component prefix is explicitly
+refused, not guessed; the source fixture remains unchanged.
+
+Actual array declarations resolve inner fields before decoding. For
+example Engine.SkeletalMeshComponent.AnimSets -> inner export 6831,
+Materials -> 3250, ParticleSystemComponent.InstanceParameters -> 10967
+(StructProperty, NOT an object array). Object/Component inner types
+decode count and exact 32-bit reference list, bounded and validated;
+nested struct arrays remain opaque. Exact direct reference class/owner
+compatibility and native resource body serialization are not yet
+qualified here; the arena retains local/import/null identity only.
+
+Independent Python vs C++ record parity includes every property byte
+via FNV-1a digest, each native-tail digest, field declaration, every
+reference, owner, class, CDO and array slot. Input identities remain
+pinned by the original cooked package SHA256 witnesses. Both native
+ARM64 and Rosetta report identical:
+
+- XComShell: 291 actual retained component records, 63,612 source bytes,
+  936 tags, 120 positive/7 import/281 null references, 158 nonempty native
+  tails comprising 10,972 bytes. Witness:
+  28e3d1172b46e4122feb4381e0b48d42282332b33b56e824b174afb2a45dd719.
+- XPACK_Shell_Intro: 309 records, 76,679 source bytes, 1,307 tags,
+  178 positive/1 import/295 null references, 189 nonempty native tails
+  comprising 19,979 bytes. Witness:
+  e5a34faec1781e6e2288af5750129c34cb99433d92c461de29d345ef708f341f.
+
+Reproduce with tools/inspect_component_preload.py <cooked package root>
+<private decoder> <architecture-specific component-preload probe>,
+after compiling tests/wotc_component_preload_actual.cpp as C++20 and
+running tools/qualify_constructor_defaults.py <pinned executable>.
+The actual runtime world initialization gate is NOT passed: component
+native tails (347 instances), nested structs and resource bindings,
+UModel construction/serialization, instance graph and scene creation
+still require authentic implementation and verification. No genuine
+menu has been rendered.
