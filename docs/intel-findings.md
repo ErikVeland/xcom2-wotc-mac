@@ -156,3 +156,33 @@ What is known about the hitches:
 - **Remembering pipelines between runs:** of the pipelines first used in the mission, 291 of 370 were already known from run 05, and took 0.07 seconds in total. The other 79 took 1.1 seconds. Saving the list would not help much. Building first-time pipelines ahead of time would.
 
 `4 - Record a Mission` now logs every frame over 60 ms with the time spent building pipelines, compiling shaders, collecting garbage, reading files and waiting for the display. It also records where the game and render threads were during the frame. `6 - Even Pacing` holds each frame on screen for the same time, at 30 fps. Neither has run in the game yet.
+
+### Seventh run: the game and the graphics chip take turns
+
+`record-01` played the Turn 2 mission to its end, then the Avenger and the world map, for 621 seconds. It exited normally. The Mac was busy: Codex, `clang` and other apps used several cores at times, so its frame rates (menu 49, mission 24) are lower than in run 06 and should not be compared with it.
+
+**Main finding.** At the end of every frame the engine waits for the graphics chip to finish (`0xc9e350` to `0xc9e37a`). It spins on the clock while it waits, which is why the render thread looks fully busy.
+
+| Render thread in the mission, 858 regular samples | Share |
+| --- | ---: |
+| Waiting for the graphics chip | 62% |
+| Preparing frames | 37% |
+| Other | 1% |
+
+The game thread used only about a quarter of a core. So neither processor work nor graphics work alone sets the pace: the engine does one, then the other. Doing both at once should bring a frame down to roughly the longer of the two. The median graphics time was 18.8 ms, against a median frame of 33.3 ms.
+
+The new `overlap` part answers that one wait at once. Metal still limits how far the game can run ahead, because the layer has three images to draw into. The cost is up to about two frames of extra delay between input and picture. It has not run in the game yet.
+
+**What fills the slow frames.** Mission frames over 60 ms, 791 of them, 71.5 seconds in total:
+
+| Render thread during slow frames, 1,591 samples | Share |
+| --- | ---: |
+| Preparing frames | 36% |
+| Waiting for the game thread | 28% |
+| Building shaders or pipelines | 21% |
+| Waiting for the graphics chip | 16% |
+
+- **Freezes of 0.4 to 1 second in play:** at least five had one cause. Each frame, the game thread asks the main macOS thread where the window is (`0xfd70b0`), and waits when that thread is busy. The recorder now watches the main thread too, to find out why.
+- **Garbage collection:** 11% of the samples where the game thread was awake in a slow frame. The timer for it did not start, because the engine already uses the callback the add-on wanted. It now looks for a free one.
+- **Repaired shader:** the light propagation fill now builds, and no draw was skipped.
+- **Loading:** 35.9 seconds for the save and 35.4 for the return to the Avenger, on a busy Mac. The `text` and `wait` parts ran without trouble but show no gain here.

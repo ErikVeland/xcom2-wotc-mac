@@ -6,6 +6,8 @@ What the Intel game's loading and stutter teach about building the ARM64 and Met
 
 | Lesson | Why | Support |
 | --- | --- | --- |
+| Let the processor and the graphics chip work on different frames at the same time | The engine waits for the chip at the end of every frame. That wait filled 62% of the render thread's time in a mission | Measured in one run |
+| Never make the game thread wait for the main macOS thread | Asking it for the window position every frame caused freezes of up to a second | Measured in one run |
 | Never build a pipeline or shader on the thread that draws | New effects cost up to 1.7 s of building across a 30 s firefight, and single pipelines took up to 173 ms | Measured in one run |
 | Ship the full pipeline list and build it at install or first launch | macOS made known pipelines nearly free: 291 took 0.07 s in total, while 79 new ones took 1.1 s | Measured in one run |
 | Choose a frame rate the game can hold and present at that pace | At 36 fps on a 120 Hz display, half the frames differed in length from the one before | Measured. Whether an even 30 feels better is untested |
@@ -31,8 +33,8 @@ What the Intel game's loading and stutter teach about building the ARM64 and Met
 
 ## Still open
 
-- What causes the hitches that are neither shaders nor disk.
-- What limits quiet missions to about 36 fps when the GPU needs only 15 ms.
+- How much of the wait for the graphics chip turns into frame rate once it is removed.
+- Why the main macOS thread stalls for up to a second.
 - What fills the 31 to 33 second loading screen.
 
-The next recorded run is meant to answer these.
+The next recorded run is meant to answer the first two.

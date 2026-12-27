@@ -2,7 +2,7 @@
 //
 // Inserted with DYLD_INSERT_LIBRARIES into an isolated copy. It never edits code. It swaps entries in
 // tables of function pointers, and only after the executable's UUID and every original entry match.
-// The X2A variable picks parts: alloc, find, loc, read, text, wait, metal, trace. Any other value only
+// The X2A variable picks parts: alloc, find, loc, read, text, wait, overlap, metal, trace. Any other value only
 // records timings. X2A_FPS holds the frame rate to an even pace and needs the metal part.
 #include <ctype.h>
 #include <dlfcn.h>
@@ -258,6 +258,27 @@ static int import_yield(void) {
     return sched_yield();
 }
 
+// ---------------------------------------------------------------- overlap
+// At the end of each frame the engine spins until the graphics chip has caught up, so the two take turns
+// instead of working at the same time. Report that one query as finished. Metal still limits how far the
+// game can run ahead, because a layer has only three images to draw into.
+#define V_GETDATA 0x3297a88
+typedef int (*getdata_fn)(void *, void *, void *, uint32_t, uint32_t);
+static getdata_fn getdata_orig;
+static _Atomic uint64_t overlapped;
+
+static int hook_getdata(void *self, void *query, void *data, uint32_t size, uint32_t flags) {
+    uintptr_t *frame = __builtin_frame_address(0);
+    uintptr_t from = frame[1] - base;
+    // The caller is the engine's shared "wait for a query" routine, so also check who called that.
+    if ((from == 0xc89c54 || from == 0xc89ccc) && ((uintptr_t *)frame[0])[1] - base == 0xc9e371 && data && size == 4) {
+        atomic_fetch_add_explicit(&overlapped, 1, memory_order_relaxed);
+        *(uint32_t *)data = 1;
+        return 0;
+    }
+    return getdata_orig(self, query, data, size, flags);
+}
+
 // ---------------------------------------------------------------- metal
 // When a shader pipeline fails to build, Feral's renderer ignores the error and draws anyway, which
 // crashes the driver. Skip those draws, and record what failed.
@@ -432,7 +453,7 @@ static _Atomic uint64_t gc_ns, drawable_ns, frame_start;
 static _Atomic bool startup_done;
 static uint64_t gc_start;
 static double frame_seconds;
-static pthread_t render_thread;
+static pthread_t main_thread, render_thread;
 
 static void gc_began(void) { gc_start = now(); }
 static void gc_ended(void) { atomic_fetch_add_explicit(&gc_ns, now() - gc_start, memory_order_relaxed); }
@@ -498,11 +519,11 @@ static bool start_metal(void) {
 }
 
 // ---------------------------------------------------------------- trace
-// Ask the game and render threads where they are, four times a second and all through a slow frame. Each walks its own
+// Ask the game, render and main threads where they are, four times a second and all through a slow frame. Each walks its own
 // stack in a signal handler, reading only the part of the stack in use.
 #define DEPTH 24
-#define STACKS 8192
-static struct { _Atomic uint32_t ready; bool render, late; uint64_t at; int depth; uintptr_t pc[DEPTH]; } stacks[STACKS];
+#define STACKS 16384
+static struct { _Atomic uint32_t ready; char thread; bool late; uint64_t at; int depth; uintptr_t pc[DEPTH]; } stacks[STACKS];
 static _Atomic uint32_t stacks_taken;
 static _Atomic bool late;
 
@@ -522,7 +543,7 @@ static void on_trace(int number, siginfo_t *info, void *context) {
             if (next <= frame) break;
             frame = next;
         }
-        stacks[n].render = pthread_equal(pthread_self(), render_thread);
+        stacks[n].thread = pthread_main_np() ? 'm' : pthread_equal(pthread_self(), render_thread) ? 'r' : 'g';
         stacks[n].late = late;
         stacks[n].at = now();
         stacks[n].depth = depth;
@@ -559,7 +580,7 @@ static void write_stacks(void) {
             if ((uintptr_t)where.dli_fbase == base) n += snprintf(line + n, sizeof line - (size_t)n, " %#lx", (unsigned long)(pc - base));
             else n += snprintf(line + n, sizeof line - (size_t)n, " %.60s", where.dli_sname ? where.dli_sname : "?");
         }
-        note("STACK %s %s at %.3f:%s", stacks[written].late ? "slow" : "usual", stacks[written].render ? "render" : "game", (double)(stacks[written].at - t0) / 1e9, line);
+        note("STACK %s %s at %.3f:%s", stacks[written].late ? "slow" : "usual", stacks[written].thread == 'm' ? "main" : stacks[written].thread == 'r' ? "render" : "game", (double)(stacks[written].at - t0) / 1e9, line);
     }
 }
 
@@ -577,6 +598,7 @@ static void trace_threads(bool regular) {
     late = start && now() - start >= SLOW_MS * 1000000ull;
     if (!game || !start || !(late || regular) || atomic_load(&stacks_taken) >= STACKS) return;
     pthread_kill(game, SIGPROF);
+    pthread_kill(main_thread, SIGPROF);
     if (!pthread_equal(game, render_thread)) pthread_kill(render_thread, SIGPROF);
 }
 
@@ -633,9 +655,9 @@ static bool rebind(const struct mach_header_64 *h, const char *name, void *repla
 static void counters(void) {
 #define L(x) ((unsigned long long)atomic_load(&x))
     note("alloc malloc=%llu realloc=%llu foreign=%llu | find walks=%llu hits=%llu other=%llu s=%.2f | loc missing=%llu avoided=%llu | "
-         "read grown=%llu direct=%llu MB=%llu s=%.2f pauses=%llu | metal pipelines=%llu s=%.2f failed=%llu shaders=%llu s=%.2f failed=%llu skipped=%llu",
+         "read grown=%llu direct=%llu MB=%llu s=%.2f pauses=%llu | overlapped=%llu | metal pipelines=%llu s=%.2f failed=%llu shaders=%llu s=%.2f failed=%llu skipped=%llu",
          L(n_malloc), L(n_realloc), L(n_foreign), L(find_walks), L(find_hits), L(find_other), (double)L(find_ns) / 1e9,
-         L(loc_misses), L(loc_hits), L(precache_grown), L(direct_reads), L(direct_bytes) >> 20, (double)L(read_ns) / 1e9, L(pauses),
+         L(loc_misses), L(loc_hits), L(precache_grown), L(direct_reads), L(direct_bytes) >> 20, (double)L(read_ns) / 1e9, L(pauses), L(overlapped),
          L(pipelines), (double)L(pipeline_ns) / 1e9, L(pipelines_failed), L(libraries), (double)L(library_ns) / 1e9, L(libraries_failed), L(skipped));
 }
 
@@ -688,10 +710,13 @@ static void *watch(void *trace) {
         usleep(20000);
         if (!started && *running) {
             started = true;
-            // The engine calls each entry in two lists of callbacks around a collection. Take the last of each if free.
-            void **before = AT(void **, 0x364cf58), **after = AT(void **, 0x364cfa8);
-            if (!*before && !*after) *after = (void *)gc_ended, *before = (void *)gc_began;
-            else note("SKIP gc timing: callbacks in use");
+            // The engine calls every entry in two lists of ten callbacks around a collection. Use a free one in each.
+            void **before = AT(void **, 0x364cf10), **after = AT(void **, 0x364cf60);
+            int i = 9, k = 9;
+            while (i >= 0 && before[i]) i--;
+            while (k >= 0 && after[k]) k--;
+            if (i >= 0 && k >= 0) after[k] = (void *)gc_ended, before[i] = (void *)gc_began;
+            else note("SKIP gc timing: no free callback");
             atomic_store(&startup_done, true);
             note("ENGINE READY (startup finished, first menu frame next)");
             counters();
@@ -708,6 +733,7 @@ __attribute__((constructor)) static void start(void) {
     if (!h) return;
     t0 = now();
     base = (uintptr_t)h;
+    main_thread = pthread_self();  // constructors run on it
     if (folder) {
         char path[1100];
         snprintf(dir, sizeof dir, "%s", folder);
@@ -746,6 +772,10 @@ __attribute__((constructor)) static void start(void) {
         bool ok = !memcmp(AT(void *, 0x11eb866), loop, sizeof loop) && !mach_timebase_info(&unit);
         if (ok) pause_ticks = 25000ull * unit.denom / unit.numer;
         note(ok && rebind(h, "_sched_yield", (void *)import_yield) ? "wait on" : "SKIP wait");
+    }
+    if (strstr(parts, "overlap")) {
+        getdata_orig = AT(getdata_fn, 0x1ac44a0);
+        if (swap(V_GETDATA, 0x1ac44a0, (void *)hook_getdata)) note("overlap on");
     }
     if (strstr(parts, "metal")) note(start_metal() ? "metal on" : "SKIP metal");
     pthread_t t;
