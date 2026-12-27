@@ -203,6 +203,11 @@ expected.update({
 "__ZN6UWorld14SpawnPlayActorEP7UPlayer8ENetRoleRK4FURLRK12FUniqueNetIdR7FStringh":0x10006a350,
 "__ZN7UObject19execAndAnd_BoolBoolER6FFramePv":0x100b5dd30,
 "_ENGINE_GetUniqueNetId":0x1035cc2f0,"_ENGINE_Login":0x1035cc490,"_ENGINE_PostLogin":0x1035cc840})
+ranges.update({
+"11f9dd7:11f9e47":"c8c8eee899399bd796cf4c7b5b72e326b6e415726a210bf755c25ff40103e177",
+"67885:67913":"a57c5190c0375c147cbf65c02948b9aafff6a76264875166b6e852cf56f57a0d",
+"679ca:67b00":"460cce604c2e9d21d6c476f9e276be77e91ae60152d1d0fff0af050308c787d8"})
+expected.update({"__ZN6UClass9SerializeER8FArchive":0x1011f9dc0,"__ZN6UState9SerializeER8FArchive":0x1011f7cc0})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -349,4 +354,6 @@ with open(binary,"rb") as f:
  assert call(0x337096)==expected["__ZN6UWorld14SpawnPlayActorEP7UPlayer8ENetRoleRK4FURLRK12FUniqueNetIdR7FStringh"]
  assert call(0x6a87e)==0x10006b060
  assert 0x10006b241+struct.unpack_from("<i",m,0x6b23d)[0]==expected["_ENGINE_Login"] and 0x10006a8ed+struct.unpack_from("<i",m,0x6a8e9)[0]==expected["_ENGINE_PostLogin"]
+ assert call(0x11f9dd7)==expected["__ZN6UState9SerializeER8FArchive"]
+ assert call(0x67afb)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")

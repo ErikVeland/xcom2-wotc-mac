@@ -1454,3 +1454,53 @@ GetUniqueNetId and PostLogin still gate creation/binding of the true
 local player. No event/menu execution is claimed. Native receipts:
 135 exact export symbols and 157 native-range pins. Reproduce using
 tests/wotc_shell_login_actual.cpp and tools/inspect_shell_login.py.
+
+### Actual mutator option branch, native SpawnActor class gate, GRI lifecycle
+
+The original UClass::Serialize native routine delegates UState::Serialize
+then loads class flags into native offset 0x138; the original
+UWorld::SpawnActor rejects mask 0x02000001 and rejects non-Actor ancestry.
+The actual serialized class flags and class hierarchy are parsed directly.
+BroadcastHandler, X2LocalEnvMapManager, XComShellController and
+XComShellGRI pass this original class-only gate, whereas actual abstract
+Engine.Mutator and Engine.Info fail it. The original later
+StaticConstructObject call is pinned, but remapping, archetype/collision
+checks, level membership and native lifecycle callbacks still require
+qualification. Passing this gate is not a completed SpawnActor.
+
+The actual Engine.GameInfo.InitGame options loop at stored PC681 calls
+the original ParseOption with literal "Mutator", assigns local string
+and tests != empty before the AddMutator loop. Native ARM64 executes
+this actual ParseOption via the existing original option VM and independently
+matches four cases: empty or Difficulty-only options select the original
+runtime jump target 1182 (0x49e), while explicit Engine.Mutator or a
+comma-separated request retain the exact source strings and remain
+blocked pending actual AddMutator class loading and creation. Installed
+BaseEngine.ini LocalOptions is empty and DefaultEngine.ini has no override.
+This does not establish a live session's BaseMutator is absent (mods and
+other startup callbacks may populate it).
+
+The actual XComShell map's world12938/level4014/WorldInfo12939 and
+XComGameInfo.PreBeginPlay inherited call resolve original Engine.GameInfo
+PreBeginPlay #13394. Its actual first operations copy MaxDynamicBandwidth
+to AdjustedNetSpeed then call SetGameSpeed. It then spawns GRI via
+GameReplicationInfoClass (seven omitted arguments), assigns the result
+to GameInfo.GameReplicationInfo and WorldInfo.GRI, and calls
+InitGameReplicationInfo. The actual shell class selects XComShellGRI.
+The genuine original InitGameReplicationInfo script assigns
+GameReplicationInfo.GameClass from self.Class (XComShell) then dispatches
+ReceivedGameClass, whose actual override is XComTacticalGRI.ReceivedGameClass.
+A source-bound GRI candidate executes that exact class assignment,
+retaining source world/owner and class/default identities. No
+ReceivedGameClass dispatch occurred because true SpawnActor and earlier
+lifecycle remain incomplete; the original ReceivedGameClass body invokes
+inherited code then creates several actual manager objects. Original
+SpawnPlayerController also resolves the actual PlayerControllerClass,
+location/rotation parameters and omitted arguments, but is not invoked.
+
+All six class eligibility cases, four mutator inputs, and exact GRI
+source/owner/callback/assignment pass independent actual-source ARM64
+oracle. 137 exact original symbols and 160 pinned native ranges.
+Reproduce with tests/wotc_shell_spawn_actual.cpp and
+tools/inspect_shell_spawn.py. No fabricated pointer, global world,
+real local player binding or menu claim.
