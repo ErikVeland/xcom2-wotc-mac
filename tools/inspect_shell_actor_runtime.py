@@ -110,6 +110,39 @@ assert code(method(manager,None,"SetInitialState"))[:8]==bytes.fromhex("142d01eb
 number=1
 while any(o==level and symbol(n)=="X2LocalEnvMapManager" and n[1]==number for r,(o,n,c) in mapped.ex.items()):number+=1
 wanted=[f"W {world} {level} {info} {roster}",f"A {handle} X2LocalEnvMapManager {number} 2 3 3 {len(values)} 1 1 1 1 0 0 1 {roster+1} 1",f"O 1 {handle}"]
+# Independent actual GRI CDO overlay, exact source late callback chain,
+# and roster-derived matching class count (not a global native iterator).
+gri=child((2,0),"XComShellGRI","Class")
+gline=[];q=gri;gf={}
+while q:gline.append(q);q=sup(q)
+for q in reversed(gline):
+ src=sources[q[0]];cd=struct.unpack_from("<i",src.payload(q[1]),len(src.payload(q[1]))-4)[0]
+ gf.update({n:(k,v) for n,k,v in tags(src,src.payload(cd))})
+assert gf["Components"]==("ArrayProperty",bytes(4)) and "CollisionComponent" not in gf
+assert gf["m_iMPTurnTimeSeconds"]==("IntProperty",struct.pack("<I",120))
+assert gf["m_iMPMaxSquadCost"]==("IntProperty",struct.pack("<I",10000))
+sp=method(gri,None,"PostBeginPlay");assert qualified(sp)=="XComGame.XComShellGRI.PostBeginPlay"
+def parent_call(q):
+ b=code(q);assert b[0]==0x1c and b[5]==0x16
+ return resolve(q[0],struct.unpack_from("<i",b,1)[0])
+xp=parent_call(sp);ep=parent_call(xp)
+assert qualified(xp)=="XComGame.XComGameReplicationInfo.PostBeginPlay" and qualified(ep)=="Engine.GameReplicationInfo.PostBeginPlay"
+cb=code(ep);pc=cb.index(bytes.fromhex("2f613920"));assert pc==81
+pri=resolve(ep[0],struct.unpack_from("<i",cb,pc+4)[0]);assert qualified(pri)=="Engine.PlayerReplicationInfo"
+count=0
+for r in ids:
+ if not r:continue
+ _,_,cl=mapped.ex[r];assert cl<0
+ outer,n,c=mapped.im[cl];assert c==CLASS
+ anchor,pkgname,anchorclass=(mapped.im if outer<0 else mapped.ex)[outer];assert anchor==0
+ if outer>0:assert symbol(mapped.im[anchorclass][1])=="Package"
+ pkg=aliases.index(symbol(pkgname));target=child((pkg,0),symbol(n),"Class");assert target
+ while target:
+  if target==pri:count+=1;break
+  target=sup(target)
+gnum=1
+while any(o==level and symbol(n)=="XComShellGRI" and n[1]==gnum for r,(o,n,c) in mapped.ex.items()):gnum+=1
+wanted.extend([f"G {handle+1} XComShellGRI {gnum} 2 0 3 {len(gf)} {pc} {count} {roster+2} 1", f"X {roster+1} 0 1"])
 pr=subprocess.Popen([str(reader),*[str(s.path) for s in sources],str(mapped.path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 try:
  seen=[]
@@ -125,10 +158,10 @@ try:
     raw=pr.stdout.read(c);source.f.seek(po);assert raw==source.f.read(c);out=source.block(j)
    pr.stdin.write(b"OK\n"+out);pr.stdin.flush();continue
   print(line,flush=True)
-  if line.startswith(("W ","A ","O ")):seen.append(line)
+  if line.startswith(("W ","A ","O ","G ","X ")):seen.append(line)
   if line=="P":break
  pr.stdin.close();assert pr.wait(timeout=10)==0;assert seen==wanted,(seen,wanted)
- print("PASS source registry, actual no-collision actor, owner and lifecycle")
+ print("PASS source registry, actual environment actor and pending GRI callback/rollback")
 finally:
  if pr.poll() is None:pr.kill();pr.wait()
  for source in sources:source.f.close()

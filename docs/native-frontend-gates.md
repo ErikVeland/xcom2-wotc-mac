@@ -1564,3 +1564,50 @@ tests/wotc_shell_actor_runtime_actual.cpp and
 tools/inspect_shell_actor_runtime.py. Still not a globally initialized
 engine, full UWorld SpawnActor implementation, actual Shell Running
 activation, GRI callback or interactive menu.
+
+### Pending source-backed XComShellGRI registered lifecycle
+
+After the environment actor, the same portable world registry now
+allocates the exact XComShellGRI type, with 39 inherited tagged
+defaults, the inherited ReplicationInfo empty Components array, null
+collision component, and the same bounded noncolliding path. Original
+default data includes 120-second multiplayer turns and 10000 squad
+cost; no configuration values invented. With the actual no-owner
+seven-omitted-argument Spawn site and a declared standalone/no-mutator
+scope, the portable runtime enters the original inherited actor
+PreBeginPlay branch and actual PostBeginPlay super chain:
+XComShellGRI -> XComGameReplicationInfo -> Engine.GameReplicationInfo.
+The first conditional is the client-only branch (NetMode == 3);
+standalone skips it, then actual WorldInfo.GRI = self is executed
+before the first actor iterator.
+
+The independent read-only source oracle confirms actual cooked roster
+class ancestry (including mixed exported package anchors), 0 matching
+PlayerReplicationInfo objects, and the original DynamicActors native
+declaration 313, with exact stored PC 81 of the 194-byte base callback.
+The world registry now has 216 roster slots (214 cooked + environment
+manager + pending GRI), portable GRI handle 216, level outer 2,
+no owner, WorldInfo binding 3. It deliberately suspends at the native
+iterator before treating GRI PostBeginPlay as successful, rather than
+substituting a generic native-global iterator. Explicit rollback
+invalidates the handle, removes the class bucket and world-GRI
+assignment and restores 215 roster slots. No GameInfo public GRI
+pointer, ReceivedGameClass callback or local player is published.
+
+Next genuine dependencies: qualify DynamicActors iterator against
+world level boundaries and component/actor filtering, then the
+remaining team enumeration condition. The XComGameReplicationInfo
+overridden PostBeginPlay executes actual nontrivial sound-manager
+creation and initialization before the caller's Spawn returns. Its
+class defaults select XComTacticalSoundManager for this GRI; actual
+PreBeginPlay comprises 487 stored bytes and original global audio
+system routing, unlike the environment manager's inherited simple
+branch. No sound was played and no soundtrack was fetched.
+ReceivedGameClass must follow the completed spawn + GameClass
+assignment, never run pre-emptively. Independently verified inherited
+callback sizes: Engine.GameReplicationInfo 52 stored bytes,
+XComGameReplicationInfo 428, XComTacticalGRI 373; the first base
+callback uses LocalPlayerControllers, so real bound local-player
+registration is required before its native iterator can be qualified.
+This is portable source-backed lifecycle execution, not the original
+engine ABI or a working native main menu.

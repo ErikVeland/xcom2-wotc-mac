@@ -33,6 +33,12 @@ int main(int argc,char**argv){
  }
  auto owner=runtime.actor(runtime.worldInfo());std::cout<<"O "<<owner.children.size()<<' '<<owner.children[0].slot<<'\n';
  bool duplicate=false;try{runtime.allocateEnvironment(p,cs,options);}catch(const std::exception&){duplicate=true;}require(duplicate,"duplicate source WorldInfo manager");
+ auto plan=shell_gri_plan(bindings,roots);auto gri=runtime.beginGRI(plan,options);auto&ga=runtime.actor(gri.handle);
+ require(gri.assignedWorld&&!gri.completed&&ga.stateFrame&&ga.prePlayed&&!ga.postPlayed&&!ga.initialized&&!ga.owner&&runtime.pendingWorldGRI()==gri.handle,"pending actual GRI lifecycle");
+ std::cout<<"G "<<gri.handle.slot<<' '<<ga.name.encoded.substr(1)<<' '<<ga.name.instance<<' '<<ga.outer.slot<<' '<<ga.owner.slot<<' '<<ga.worldInfo.slot<<' '<<ga.fields.size()<<' '<<gri.storedPC<<' '<<gri.matchingPRI<<' '<<runtime.actors()<<' '<<runtime.bucket(plan.gri.cls)<<'\n';
+ runtime.rollbackGRIPrefix(gri.handle);require(!runtime.pendingWorldGRI()&&runtime.bucket(plan.gri.cls)==0,"pending GRI rolled back");
+ bool stale=false;try{runtime.actor(gri.handle);}catch(const std::exception&){stale=true;}require(stale,"rolled back GRI handle invalid");
+ std::cout<<"X "<<runtime.actors()<<' '<<runtime.bucket(plan.gri.cls)<<' '<<stale<<'\n';
  std::cout<<"R portable source-backed no-component actor lifecycle only; not a globally initialized original shell or menu\n";
  std::cout<<"P\n"<<std::flush;
  }catch(const std::exception&e){std::cerr<<e.what()<<'\n';return 2;}

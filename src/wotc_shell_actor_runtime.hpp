@@ -14,7 +14,7 @@ class ShellActorRuntime{
  std::vector<std::unique_ptr<RuntimeActorObject>> slots_{1};std::map<int32_t,RuntimeHandle> source_;
  std::map<ScriptRef,uint32_t,ScriptRefLess> classCounter_;
  std::map<ScriptRef,std::vector<RuntimeHandle>,ScriptRefLess> classBuckets_;
- std::vector<RuntimeHandle> roster_;RuntimeHandle world_,level_,info_,environment_;
+ std::vector<RuntimeHandle> roster_;RuntimeHandle world_,level_,info_,environment_,gri_,worldGRI_;
  RuntimeActorObject& get(RuntimeHandle r){require(r&&r.slot<slots_.size()&&slots_[r.slot]&&slots_[r.slot]->handle==r,"stale runtime object handle");return *slots_[r.slot];}
  RuntimeHandle insert(RuntimeActorObject a){
   require(slots_.size()<65536,"portable registry cap");a.handle={uint32_t(slots_.size()),1};auto h=a.handle;slots_.push_back(std::make_unique<RuntimeActorObject>(std::move(a)));return h;
@@ -93,6 +93,43 @@ class ShellActorRuntime{
   a.stateNode=a.cls;a.latent=0;a.initialized=true;
  }
 public:
+ struct GRIPrefix {RuntimeHandle handle{};ScriptRef post{},basePost{},firstIterator{},blockedClass{};size_t storedPC=0,matchingPRI=0;bool assignedWorld=false,completed=false;};
+ // A suspended, original source lifecycle prefix in the portable registry.
+ // This is not a successful Spawn return: callbacks after this point must
+ // finish before exposing GameInfo.GameReplicationInfo or invoking ReceivedGameClass.
+ GRIPrefix beginGRI(const ShellGRIPlan&p,const MutatorOptionGate&mutator){
+  require(!gri_&&!worldGRI_&&p.world==roots_.world&&p.level==roots_.level&&p.worldInfo==roots_.worldInfo&&mutator.empty&&p.gri.passes,"actual GRI source world and declared standalone/no-mutator prefix");
+  RuntimeActorObject a;a.outer=level_;a.worldInfo=info_;a.cls=p.gri.cls;a.cdo=p.gri.cdo;a.name=unique(a.cls);copyDefaults(a);
+  auto components=a.fields.find("Components");require(components!=a.fields.end()&&components->second.kind=="ArrayProperty"&&components->second.payload==std::vector<uint8_t>(4)&&!a.fields.contains("CollisionComponent"),"actual GRI inherited empty components");
+  auto col=a.fields.find("CollisionType");require(col!=a.fields.end()&&col->second.kind=="ByteProperty","GRI collision enum");
+  Cursor cc{col->second.payload};auto& cm=b_.package(col->second.layer.source).meta;auto ci=cc.i32(),cn=cc.i32();require(ci>=0&&size_t(ci)<cm.nameTable.size()&&!cn&&ascii_name(cm,{cm.nameTable[ci],cn})=="COLLIDE_CustomDefault","actual GRI custom collision");
+  require(!boolean(a,"bCollideActors")&&!boolean(a,"bCollideWorld")&&!boolean(a,"bCollideWhenPlacing")&&!boolean(a,"bStatic")&&!boolean(a,"bNoDelete")&&!boolean(a,"bDeleteMe"),"actual GRI collision flags");
+  auto shellPost=b_.method(a.cls,std::nullopt,ExactName::ansi("PostBeginPlay"));require(shellPost&&b_.qualified(*shellPost)=="XComGame.XComShellGRI.PostBeginPlay","actual shell GRI PostBeginPlay");
+  auto script=[&](ScriptRef q){auto raw=b_.payload(q);auto f=read_frontend_field(b_.package(q.source).meta,q.object,raw);return std::vector<uint8_t>(raw.begin()+f.scriptOffset,raw.begin()+f.scriptOffset+f.scriptData);};
+  auto next=[&](ScriptRef from,const char*n){auto bytes=script(from);Cursor c{bytes};require(shell_byte(c)==0x1c,"actual inherited post callback");auto r=b_.resolve(from.source,c.i32());require(r&&b_.qualified(*r)==n&&shell_byte(c)==0x16,"exact inherited GRI post call");return *r;};
+  auto parent=next(*shellPost,"XComGame.XComGameReplicationInfo.PostBeginPlay");auto base=next(parent,"Engine.GameReplicationInfo.PostBeginPlay");
+  auto bytes=script(base);Cursor c{bytes};auto ex=[&](uint8_t v){require(shell_byte(c)==v,"actual GRI post prefix opcode");};
+  auto ref=[&](const char*n){auto r=b_.resolve(base.source,c.i32());require(r&&b_.qualified(*r)==n,"actual GRI post prefix field");return *r;};
+  ex(7);require(shell_word(c)==53,"actual client branch endpoint");ex(154);ex(0x38);ex(0x3a);ex(0x19);ex(1);ref("Engine.Actor.WorldInfo");require(shell_word(c)==9,"actual net context span");ref("Engine.WorldInfo.NetMode");ex(0);ex(1);ref("Engine.WorldInfo.NetMode");ex(0x38);ex(0x3a);ex(0x24);ex(3);ex(0x16);
+  // NetMode=NM_Standalone (declared 0): client-only initialization skipped.
+  ex(0x0f);ex(1);ref("Engine.GameReplicationInfo.ServerName");ex(0x1f);ex(0);ex(0x61);ex(0x18);ex(0x19);ex(1);ref("Engine.Actor.WorldInfo");require(shell_word(c)==9,"actual TimeDilation context");ref("Engine.WorldInfo.TimeDilation");ex(0);ex(1);ref("Engine.WorldInfo.TimeDilation");ex(0x27);ex(0x4a);ex(0x4a);ex(0x16);
+  ex(0x0f);ex(0x19);ex(1);ref("Engine.Actor.WorldInfo");require(shell_word(c)==9,"actual WorldInfo GRI context");ref("Engine.WorldInfo.GRI");ex(0);ex(1);ref("Engine.WorldInfo.GRI");ex(0x17);
+  auto pc=c.p;ex(0x2f);ex(0x61);ex(0x39);ex(0x20);auto pri=ref("Engine.PlayerReplicationInfo");
+  auto actor=b_.root_class(1,"Actor");require(actor.has_value(),"actual Actor class");auto iterator=b_.method(*actor,std::nullopt,ExactName::ansi("DynamicActors"));require(iterator.has_value(),"actual DynamicActors");
+  auto declaration=read_frontend_field(b_.package(iterator->source).meta,iterator->object,b_.payload(*iterator));require(declaration.nativeToken==313&&(declaration.funcFlags&0x400),"actual DynamicActors native declaration");
+  size_t matches=0;for(auto h:roster_)if(h){auto chain=world_ancestry(b_,get(h).cls);if(std::find(chain.begin(),chain.end(),pri)!=chain.end())++matches;}
+  // No native global iterator is executed here. Preserve the exact first
+  // unqualified callback instruction and report the actual roster match count.
+  initExecution(a);runRelevance(a,p.classes,mutator);
+  auto h=insert(std::move(a));auto&bucket=classBuckets_[p.gri.cls];bucket.push_back(h);roster_.push_back(h);
+  gri_=h;worldGRI_=h;
+  return {h,*shellPost,base,*iterator,pri,pc,matches,true,false};
+ }
+ void rollbackGRIPrefix(RuntimeHandle h){
+  require(gri_==h&&worldGRI_==h&&!get(h).postPlayed&&!get(h).initialized&&roster_.back()==h,"actual pending GRI rollback");
+  auto& bucket=classBuckets_[get(h).cls];require(!bucket.empty()&&bucket.back()==h,"pending GRI bucket");bucket.pop_back();roster_.pop_back();slots_[h.slot].reset();gri_={};worldGRI_={};
+ }
+ RuntimeHandle pendingWorldGRI()const{return worldGRI_;}
  ShellActorRuntime(const ScriptBindings&b,const PackageMetadata&m,const WorldMapRoots&r):b_(b),m_(m),roots_(r){
   world_=sourceRecord(r.world,{});level_=sourceRecord(r.level,world_);
   for(auto x:r.actorRefs)if(x){auto id=sourceRecord(x,level_);get(id).worldInfo={};if(x==r.worldInfo)info_=id;roster_.push_back(id);classBuckets_[get(id).cls].push_back(id);}else roster_.push_back({});
