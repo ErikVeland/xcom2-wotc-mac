@@ -3,7 +3,7 @@
 and function/state prefixes from exact installed xcomgame wrapper bytes.
 No raw game bytes retained. External codec reference, same for both readers."""
 import collections,hashlib,struct,subprocess,sys,pathlib
-path,reader,decoder=map(pathlib.Path,sys.argv[1:])
+path,reader,decoder=map(pathlib.Path,sys.argv[1:4]);defaults="--defaults" in sys.argv[4:]
 profile='(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read* (subpath "/Users/veland") (subpath "/Volumes/Media") (subpath "/Volumes/Games/SteamLibrary"))'
 with path.open("rb") as f:
  magic,bs,packed,raw=struct.unpack("<4I",f.read(16));assert magic==0x9e2a83c1 and bs==2097152
@@ -68,11 +68,40 @@ with path.open("rb") as f:
   assert visited==children[owner]
   expected.append(f"C {owner} {len(visited)}")
   totals["fields"]+=len(visited)
- for r in sorted(children[0]):
-  if obj(r) not in selected or exports[r-1][1]:continue
-  line,nxt,child,kind,data,token=field(r);expected.append(line);totals["classes"]+=1
-  walk(r,child,0)
- expected.append(f"P {totals['classes']} {totals['fields']}")
+ if defaults:
+  for r in sorted(children[0]):
+   if obj(r) not in selected or exports[r-1][1]:continue
+   n,_,_,_,size,at=exports[r-1];ref=struct.unpack_from("<i",read(at,size),size-4)[0]
+   dn,cl,sup,outer,dsz,dat=exports[ref-1];assert ref>0 and cl==r and outer==0 and dn=="Default__"+n
+   b=read(dat,dsz);p=4;tags=[]
+   def fn(p):
+    name,i=struct.unpack_from("<ii",b,p);assert 0<=name<nn and i>=0;return names[name],i
+   while True:
+    pn,inst=fn(p);p+=8
+    if pn=="None":assert inst==0 and p==dsz;break
+    typ,ti=fn(p);p+=8;sz,idx=struct.unpack_from("<ii",b,p);p+=8;assert not ti and sz>=0 and idx>=0
+    if typ=="BoolProperty":assert sz==0 and b[p] in (0,1);vo=p;p+=1
+    else:
+     if typ=="ByteProperty":
+      assert sz==8;en,ei=fn(p);assert en!="None" and ei==0;p+=8
+     vo=p
+     if typ in ("ByteProperty","NameProperty"):assert sz==8;fn(p)
+     elif typ=="ObjectProperty":assert sz==4 and -ni<=struct.unpack_from("<i",b,p)[0]<=ne
+     elif typ in ("IntProperty","FloatProperty"):assert sz==4
+     elif typ=="StrProperty":
+      units=struct.unpack_from("<i",b,p)[0];w=2 if units<0 else 1;assert abs(units)<=16384 and 4+abs(units)*w==sz and (not units or not any(b[p+sz-w:p+sz]))
+     else:raise ValueError("tag profile")
+     p+=sz
+    assert p<=dsz;tags.append(f"T {pn} {inst} {typ} {idx} {vo} {sz}");totals[typ]+=1
+   expected.append(f"O {r} {ref} {dsz} {len(tags)} "+hashlib.sha256(b).hexdigest());expected.extend(tags)
+   totals["defaults"]+=1;totals["tags"]+=len(tags)
+  expected.append(f"P {totals['defaults']} {totals['tags']}")
+ else:
+  for r in sorted(children[0]):
+   if obj(r) not in selected or exports[r-1][1]:continue
+   line,nxt,child,kind,data,token=field(r);expected.append(line);totals["classes"]+=1
+   walk(r,child,0)
+  expected.append(f"P {totals['classes']} {totals['fields']}")
  pr=subprocess.Popen([str(reader),str(path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
  try:
   received=[]

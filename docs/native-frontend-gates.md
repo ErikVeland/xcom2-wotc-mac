@@ -150,3 +150,22 @@ missing-path, and unsupported outer fixture. Retain all candidates and
 unsupported outcomes; even a unique exact-class result does not assert actual
 engine ownership until the mod-aware runtime import precedence is verified.
 No actual menu has been executed or constructed.
+
+## Real class default objects and observed typed tags
+Each of the eight actual frontend serialized class records ends in a positive
+default-object reference, matching the exact Default__ClassName export,
+top-level outer and ClassIndex of the class. Native ARM64 and Rosetta both
+match independent Python exact default records, tag name/instance/type, index,
+payload offset/extent, terminal None and complete payload SHA256.
+54 tags: 15 Bool, 11 Object, 12 String, 9 Float, 2 Int, 3 Name, 2 enum Byte.
+All eight records consumed exactly to EOF with no opaque/trailing record bytes.
+Both architecture ordered witness hash:
+71d1b65a114b6b7faf135109684c1907d3c64b7b3fa56ad9d824495ae9c7f3b4.
+Strict scalar size, exact FName/object references, bool inline encoding,
+enum-name and enum-value FName, bounded FString extent/terminal NUL.
+Complex/unobserved tags (arrays/structs) refused. No actual default values
+were printed or written to disk; only tag metadata and payload hashes. Seven
+synthetic rejection tests and default-reference/valid-tag fixture passed on
+both architectures. This is a bounded real object-state input profile, not
+object construction, property inheritance/config overrides, script VM,
+native methods or graphics/UI implementation. Those remain needed.
