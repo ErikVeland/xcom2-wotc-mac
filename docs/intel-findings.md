@@ -92,7 +92,7 @@ Trials now end known macOS background work before launch, stop if anything else 
 | --- | ---: | ---: |
 | Launch to the add-on loading | 17 to 21 s | 4.3 s |
 | Engine clock at the saves check | 58.6 to 74.3 s | 36.2 s |
-| Launch to menu ready | no fair baseline | about 55 s |
+| Launch to end of engine startup | no fair baseline | about 55 s |
 | Map load, Turn 2 save | 8.7 to 10.3 s | 8.8 s |
 | Loading screen, Turn 2 save | 34.3 to 38.0 s | 31.4 s |
 
@@ -105,3 +105,22 @@ Erik's observations: about 78 fps in the menu, a loading screen that still stutt
 - **Threaded encoding:** Feral's Metal renderer can record commands on extra threads (`MetalUseThreadedEncoding`). It is off unless the preference exists (`0x185f350`). Whether it works or helps is untested.
 
 Metal runs now save the time of every frame and its GPU time (`frames.csv`), summarised for the menu, loading and mission. `Record a Mission.command` also takes regular stack samples, which slows the game a little, so its times are not comparable with other runs.
+
+`ENGINE READY` marks the end of engine startup, not a usable menu. The menu's own content still loads after it. The next run was timed by hand to show the difference.
+
+### Sixth run: what limits missions
+
+`fast-metal-06` was the same setup with frame times recorded. Erik timed 1:07.4 from launch to a steady menu. Engine startup ended 55 seconds after launch, so about 12 seconds more pass before the menu is steady. Other apps were busy at times, and this run took no stack samples.
+
+| | Frames per second | Median frame | 95th percentile | Median GPU time |
+| --- | ---: | ---: | ---: | ---: |
+| Menu | 62.6 | 16.7 ms | 25.0 ms | 11.1 ms |
+| Loading screen | 26.9 | 33.3 ms | 50.0 ms | 0.5 ms |
+| Mission | 31.0 | 25.0 ms | 50.0 ms | 15.5 ms |
+
+- **Quiet scenes:** the GPU needs about 15 ms of each 25 to 33 ms frame, so something on the CPU side sets the pace. Frames also land on 8.3 ms steps, so a frame that just misses one waits for the next.
+- **Shots and effects:** in the heaviest 5 seconds the frame rate fell to 18 and the median GPU time rose to 36 ms. Here the GPU is a large part of the cost.
+- **Hitches:** 82 of the 241 mission frames over 45 ms had GPU times under half the frame. The run built about 125 new pipelines during the mission, which took about 2 seconds with their shaders.
+- **Loading the save:** 31 to 33 seconds in both runs, although file reads took about 28 seconds in this one and 15 in the last. Disk speed is not what sets the load time.
+
+The shader that Metal rejects is `TSolidColorPS_3`, a plain fill used by the game's light propagation volumes. Turning off writes to its whole-number target did not help. The add-on now rebuilds the shader to write the same bits as whole numbers. It also logs the busiest threads every six seconds. Neither has run in the game yet.

@@ -7,6 +7,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <mach/mach.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
@@ -293,6 +294,7 @@ typedef void *id;
 typedef void *SEL;
 static SEL (*sel)(const char *);
 static void *msg;
+static id (*get_class)(const char *);
 #define SEND(ret, ...) ((ret (*)(id, SEL, ##__VA_ARGS__))msg)
 
 static const char *text(id object) {
@@ -315,34 +317,43 @@ static void save_text(const char *kind, uint64_t number, const char *body) {
     close(fd);
 }
 
-// Shader sources, kept so that a failed pipeline can be reported with the code of its fragment shader.
+// Shader sources, kept so that a rejected pipeline can be repaired or reported.
 static _Atomic(id) sources[4096];
 
-static void save_source(uint64_t number, const char *function) {
+static const char *source_of(const char *function) {
     for (size_t i = 0; i < sizeof sources / sizeof *sources; i++) {
         id source = atomic_load(&sources[i]);
-        if (!source) continue;
-        const char *body = text(source);
-        if (strstr(body, function)) {
-            save_text("fragment", number, body);
-            return;
-        }
+        const char *body = source ? text(source) : NULL;
+        if (body && strstr(body, function)) return body;
     }
+    return NULL;
 }
 
-// Metal rejects a shader that writes a colour into a whole-number target. Turn off writes to such
-// targets, so that the pipeline can still fill the others.
-static bool mask_integer_targets(id descriptor) {
-    id all = SEND(id)(descriptor, sel("colorAttachments"));
-    bool changed = false;
+// Metal rejects a shader that writes floats into a whole-number target. Rebuild it to write the same bits.
+static id repaired_pipeline(id device, id descriptor, const char *source, const char *function, id *error) {
+    id string = get_class("NSString"), targets = SEND(id)(descriptor, sel("colorAttachments")), state = NULL;
+    char *body = NULL;
     for (unsigned long i = 0; i < 8; i++) {
-        id one = SEND(id, unsigned long)(all, sel("objectAtIndexedSubscript:"), i);
-        unsigned long format = SEND(unsigned long)(one, sel("pixelFormat"));
-        if (format != 13 && format != 14) continue;  // R8Uint, R8Sint
-        SEND(void, unsigned long)(one, sel("setWriteMask:"), 0);
-        changed = true;
+        id target = SEND(id, unsigned long)(targets, sel("objectAtIndexedSubscript:"), i);
+        if (SEND(unsigned long)(target, sel("pixelFormat")) != 13) continue;  // MTLPixelFormatR8Uint
+        char *next = x2a_uint_output(body ? body : source, (int)i);
+        free(body);
+        if (!(body = next)) return NULL;
     }
-    return changed;
+    if (!body) return NULL;
+    id library = SEND(id, id, id, id *)(device, sel("newLibraryWithSource:options:error:"),
+                                        SEND(id, const char *)(string, sel("stringWithUTF8String:"), body), NULL, error);
+    free(body);
+    id fragment = library ? SEND(id, id)(library, sel("newFunctionWithName:"), SEND(id, const char *)(string, sel("stringWithUTF8String:"), function)) : NULL;
+    if (fragment) {
+        id copy = SEND(id)(descriptor, sel("copy"));
+        SEND(void, id)(copy, sel("setFragmentFunction:"), fragment);
+        state = SEND(id, id, id *)(device, sel("newRenderPipelineStateWithDescriptor:error:"), copy, error);
+        SEND(void)(copy, sel("release"));
+        SEND(void)(fragment, sel("release"));
+    }
+    if (library) SEND(void)(library, sel("release"));
+    return state;
 }
 
 static id new_pipeline(id self, SEL command, id descriptor, id *error) {
@@ -353,19 +364,21 @@ static id new_pipeline(id self, SEL command, id descriptor, id *error) {
     atomic_fetch_add_explicit(&pipeline_ns, now() - start, memory_order_relaxed);
     atomic_fetch_add_explicit(&pipelines, 1, memory_order_relaxed);
     if (!state) {
-        uint64_t n = atomic_fetch_add(&pipelines_failed, 1);
-        if (n < 200) {
-            note("PIPELINE FAILED %llu vertex=%s fragment=%s: %.900s", (unsigned long long)n, function_name(descriptor, "vertexFunction"),
-                 function_name(descriptor, "fragmentFunction"), text(local));
-            save_text("pipeline", n, text(descriptor));
-            save_source(n, function_name(descriptor, "fragmentFunction"));
+        const char *function = function_name(descriptor, "fragmentFunction"), *source = source_of(function);
+        id reason = local;
+        if (source && (state = repaired_pipeline(self, descriptor, source, function, &local))) {
+            note("PIPELINE REPAIRED fragment=%s: %.300s", function, text(reason));
+            local = NULL;
+        } else {
+            uint64_t n = atomic_fetch_add(&pipelines_failed, 1);
+            if (n < 200) {
+                note("PIPELINE FAILED %llu vertex=%s fragment=%s: %.900s", (unsigned long long)n,
+                     function_name(descriptor, "vertexFunction"), function, text(reason));
+                if (local != reason) note("PIPELINE REPAIR FAILED %llu: %.900s", (unsigned long long)n, text(local));
+                save_text("pipeline", n, text(descriptor));
+                if (source) save_text("fragment", n, source);
+            }
         }
-        id copy = SEND(id)(descriptor, sel("copy"));
-        if (mask_integer_targets(copy)) {
-            state = SEND(id, id, id *)(self, sel("newRenderPipelineStateWithDescriptor:error:"), copy, &local);
-            note(state ? "PIPELINE RESCUED %llu" : "PIPELINE NOT RESCUED %llu: %.900s", (unsigned long long)n, text(local));
-        }
-        SEND(void)(copy, sel("release"));
     }
     if (error) *error = local;
     return state;
@@ -394,7 +407,7 @@ static id new_library(id self, SEL command, id source, id options, id *error) {
 static bool start_metal(void) {
     sel = (SEL (*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
     msg = dlsym(RTLD_DEFAULT, "objc_msgSend");
-    id (*get_class)(const char *) = (id (*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
+    get_class = (id (*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
     bool (*add)(id, SEL, void *, const char *) = (bool (*)(id, SEL, void *, const char *))dlsym(RTLD_DEFAULT, "class_addMethod");
     if (!sel || !msg || !get_class || !add) return false;
     id root = get_class("NSObject");
@@ -480,6 +493,48 @@ static void counters(void) {
          L(pipelines), (double)L(pipeline_ns) / 1e9, L(pipelines_failed), L(libraries), (double)L(library_ns) / 1e9, L(libraries_failed), L(skipped));
 }
 
+// The busiest threads since the last call, as a share of one core. One near 100% is what limits the frame rate.
+static void thread_load(void) {
+    static struct { uint64_t id, used; } last[512];
+    static uint64_t since;
+    struct { double share; char name[40]; } top[6] = {0};
+    thread_act_array_t threads;
+    mach_msg_type_number_t count;
+    if (task_threads(mach_task_self(), &threads, &count)) return;
+    uint64_t time = now();
+    double wall = (double)(time - since) / 1e9;
+    for (mach_msg_type_number_t i = 0; i < count; i++) {
+        thread_basic_info_data_t load;
+        thread_identifier_info_data_t who;
+        mach_msg_type_number_t a = THREAD_BASIC_INFO_COUNT, b = THREAD_IDENTIFIER_INFO_COUNT;
+        if (!thread_info(threads[i], THREAD_BASIC_INFO, (thread_info_t)&load, &a) &&
+            !thread_info(threads[i], THREAD_IDENTIFIER_INFO, (thread_info_t)&who, &b)) {
+            uint64_t used = (uint64_t)(load.user_time.seconds + load.system_time.seconds) * 1000000 +
+                            (uint64_t)(load.user_time.microseconds + load.system_time.microseconds);
+            size_t k = 0;
+            while (k < 511 && last[k].id && last[k].id != who.thread_id) k++;
+            double share = last[k].id == who.thread_id ? (double)(used - last[k].used) / 1e4 / wall : 0;
+            last[k].id = who.thread_id, last[k].used = used;
+            for (int t = 0; t < 6; t++) {
+                if (share <= top[t].share) continue;
+                memmove(&top[t + 1], &top[t], (size_t)(5 - t) * sizeof *top);
+                thread_extended_info_data_t more = {0};
+                mach_msg_type_number_t c = THREAD_EXTENDED_INFO_COUNT;
+                thread_info(threads[i], THREAD_EXTENDED_INFO, (thread_info_t)&more, &c);
+                top[t].share = share;
+                snprintf(top[t].name, sizeof top[t].name, "%.18s#%llu", more.pth_name, (unsigned long long)who.thread_id);
+                break;
+            }
+        }
+        mach_port_deallocate(mach_task_self(), threads[i]);
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof *threads);
+    if (since)
+        note("threads %s=%.0f%% %s=%.0f%% %s=%.0f%% %s=%.0f%% %s=%.0f%% %s=%.0f%%", top[0].name, top[0].share, top[1].name, top[1].share,
+             top[2].name, top[2].share, top[3].name, top[3].share, top[4].name, top[4].share, top[5].name, top[5].share);
+    since = time;
+}
+
 static void *watch(void *unused) {
     (void)unused;
     const volatile int *running = AT(const volatile int *, 0x35d5ad0);
@@ -491,7 +546,7 @@ static void *watch(void *unused) {
             note("ENGINE READY (startup finished, first menu frame next)");
             counters();
         }
-        if (tick % 250 == 0) counters();
+        if (tick % 250 == 0) counters(), thread_load();
     }
     return NULL;
 }

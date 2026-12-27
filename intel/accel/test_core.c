@@ -159,6 +159,14 @@ int main(void) {
         CHECK(x2a_grow_read(offset, count, size, from, to, true, ahead) == count);
     }
 
+    const char *fill = "struct P { float4 o1 [[ color(1) ]];\n\tfloat4 o2 [[ color(2) ]];\n};\n\toutput.o1 = cb0[20];\n\toutput.o2 = cb0[20];\n\treturn output;";
+    char *fixed = x2a_uint_output(fill, 2);
+    CHECK(fixed && !strcmp(fixed, "struct P { float4 o1 [[ color(1) ]];\n\tuint4 o2 [[ color(2) ]];\n};\n\toutput.o1 = cb0[20];\n"
+                                  "\toutput.o2 = as_type<uint4>(cb0[20]);\n\treturn output;"));
+    CHECK(!x2a_uint_output(fill, 0) && !x2a_uint_output("float4 o2 [[ color(2) ]]; output.o2 = a; output.o2.x = b;", 2));
+    CHECK(!x2a_uint_output("float4 o2 [[ color(2) ]]; output.o2.x = b;", 2));
+    free(fixed);
+
     pthread_t threads[6];
     for (uintptr_t i = 0; i < 6; i++) pthread_create(&threads[i], NULL, churn, (void *)(i + 1));
     for (int i = 0; i < 6; i++) pthread_join(threads[i], NULL);

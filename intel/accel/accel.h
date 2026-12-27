@@ -30,3 +30,4 @@ x2a_listing *x2a_table_get(x2a_table *t, const uint16_t *key);
 x2a_listing *x2a_table_put(x2a_table *t, const uint16_t *key, x2a_listing *value);  // takes ownership of value
 int x2a_grow_read(int offset, int count, int size, int from, int to, bool compressed, int ahead);
 size_t x2a_fread(void *into, size_t size, size_t count, FILE *f, uint64_t *direct);
+char *x2a_uint_output(const char *source, int target);  // caller frees; NULL if the shader has another form

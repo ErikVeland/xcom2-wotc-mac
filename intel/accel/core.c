@@ -28,6 +28,25 @@ void *x2a_resize(void *p, uint32_t size, uint32_t align) {
     return fresh;
 }
 
+// ---- shaders. Direct3D lets a shader write its raw register bits to a whole-number target. Metal needs
+// the output declared as whole numbers. Handles only whole assignments, the form Feral's translator
+// gives a plain fill, and returns NULL for anything else.
+char *x2a_uint_output(const char *source, int target) {
+    char declared[64], assigned[32], used[32];
+    snprintf(declared, sizeof declared, "float4 o%d [[ color(%d) ]];", target, target);
+    snprintf(assigned, sizeof assigned, "output.o%d = ", target);
+    snprintf(used, sizeof used, "output.o%d", target);
+    const char *d = strstr(source, declared), *a = strstr(source, assigned), *end = a ? strchr(a, ';') : NULL;
+    if (!d || !end || a < d || strstr(source, used) != a || strstr(a + strlen(used), used)) return NULL;
+    size_t room = strlen(source) + 32;
+    char *out = malloc(room);
+    const char *value = a + strlen(assigned);
+    if (out)
+        snprintf(out, room, "%.*suint4%.*sas_type<uint4>(%.*s)%s", (int)(d - source), source, (int)(value - d - 6), d + 6,
+                 (int)(end - value), value, end);
+    return out;
+}
+
 #ifdef __APPLE__
 // ---- system heap. Memory crosses between the engine's allocator and the system's: libc++, for one,
 // frees each std::thread's record at thread exit with the system free. Registering a malloc zone lets

@@ -15,8 +15,8 @@ There is nothing here to install yet. Everything is tested on one machine, an M4
 
 | Work | State |
 | --- | --- |
-| Feral's unused Metal renderer | Runs the menu at about 78 fps and missions at about 30 fps, by the tester's reading of the on-screen counter. Needs the add-on's guard for one shader that Metal rejects |
-| Load-time add-on (`intel/accel`) | One good run: menu ready about 55 seconds after launch. No fair baseline yet. Saves load only slightly faster |
+| Feral's unused Metal renderer | Runs the menu at about 78 fps and missions at about 30 fps, by the tester's reading of the on-screen counter. The add-on works around one shader that Metal rejects |
+| Load-time add-on (`intel/accel`) | Steady menu 67 seconds after launch in the one hand-timed run. No fair baseline yet. Saves load only slightly faster |
 | Earlier Intel patches | Small or unrepeated changes in load time |
 | Native port | Reads game packages and renders some original meshes and materials. Not playable |
 

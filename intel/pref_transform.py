@@ -13,6 +13,8 @@ VARIANTS = {
     # The executable carries a complete Metal device (CMetalDevice, DXBC to MSL translator,
     # mtl.rp pipeline cache) selected by this value. Feral never enabled it for this game.
     'metal': [(D3D, 'UseMetal', None, ('integer', '1'))],
+    # Records Metal commands on two extra threads. Off unless this value exists (0x185f350).
+    'metal-threaded': [(D3D, 'UseMetal', None, ('integer', '1')), (D3D, 'MetalUseThreadedEncoding', None, ('integer', '1'))],
     # Feral's own default is 1. Its online specification forces 0 for AMD Navi/Vega only;
     # these preferences carry that AMD workaround on an Apple GPU.
     'pinned-map': [(D3D, 'EnableScaryPinnedMap', ('integer', '0'), ('integer', '1'))],
