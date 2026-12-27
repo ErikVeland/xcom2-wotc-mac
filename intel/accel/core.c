@@ -28,6 +28,20 @@ void *x2a_resize(void *p, uint32_t size, uint32_t align) {
     return fresh;
 }
 
+// ---- text. The engine compares text one letter at a time through the system's locale-aware lookup. For
+// ASCII letters every macOS locale gives the same answer, which accel-test checks before each launch.
+int x2a_fold(int c, int (*system)(int)) {
+    return (unsigned)c < 128 ? c + ((unsigned)(c - 'A') < 26 ? 32 : 0) : system(c);
+}
+
+// ---- wait. Decides when a busy polling loop should pause. The first 200 us stay a pure spin, so short
+// waits finish as before. After that, every 16th poll pauses. A gap between polls means a new wait.
+bool x2a_should_pause(x2a_spin *s, uint64_t now) {
+    if (now - s->last >= 100000) *s = (x2a_spin){.start = now};
+    s->last = now;
+    return now - s->start >= 200000 && ++s->polls % 16 == 0;
+}
+
 // ---- shaders. Direct3D lets a shader write its raw register bits to a whole-number target. Metal needs
 // the output declared as whole numbers. Handles only whole assignments, the form Feral's translator
 // gives a plain fill, and returns NULL for anything else.

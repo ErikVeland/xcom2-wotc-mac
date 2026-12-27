@@ -34,7 +34,7 @@ RENDER = ROOT.parent / 'IntelRenderLaunch-20261227'
 EXPECTED = '660f902509cb9ea8b2fe14b3b843ac8b46b59836828a139747016ea6d0b8a769'
 MODHASH = '73a1a881987978c2d36fd3a3fc25ab8dabde52a91f17f60e86e05858074eaefe'
 ACCEL = ROOT / 'accel'
-ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'metal', 'watch')  # watch only records timings
+ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'text', 'wait', 'metal', 'trace', 'watch')  # watch only records timings
 PARTS = ('Home', 'XCOM 2 WotC.app', 'XCOM2Data')
 MARKERS = {
     'saves_checked_s': re.compile(r'\[(\d+\.\d+)\].*OnlineEventMgr waited'),
@@ -87,18 +87,12 @@ def quiet_the_mac():
     return left
 
 
-def observe(dest, proc, seen, record):
-    """While the game runs, note what else is busy. When recording, also take a one-second stack sample every few seconds."""
-    (dest / 'Samples').mkdir(mode=0o700)
-    clock = time.monotonic()
+def observe(proc, seen):
+    """While the game runs, note what else is busy."""
     while proc.poll() is None:
         for _, cpu, name in busy_now():
             if name != Path(EXE).name:
                 seen[name] = max(cpu, seen.get(name, 0))
-        if record:
-            out = dest / 'Samples' / f'{time.monotonic() - clock:06.1f}.txt'
-            subprocess.run(['/usr/bin/sample', str(proc.pid), '1', '-file', str(out)],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
         time.sleep(5)
 
 
@@ -197,10 +191,15 @@ def accelerator_log(dest, launched):
     born = getattr(path.stat(), 'st_birthtime', None) if lines else None
     if born:
         out['code_started_s'] = round(born - launched, 1)
+    slow = []
     for line in lines:
         match = re.match(r'\[\s*(\d+\.\d+)\] ENGINE READY', line)
         if match:
             out['engine_ready_s'] = float(match.group(1))
+        if '] SLOW FRAME ' in line:
+            slow.append({name: float(ms) for name, ms in re.findall(r'(\w+)=(\d+)', line)})
+    # Causes can overlap, because they run on different threads. They do not add up to the total.
+    out['slow_frames'] = {'count': len(slow), **{f'{k}_ms': sum(x[k] for x in slow) for k in (slow[0] if slow else ())}}
     return out
 
 
@@ -272,7 +271,7 @@ def pipelines(dest):
         con.close()
 
 
-def launch(dest, variant, hud, preflight, accel=(), record=False):
+def launch(dest, variant, hud, preflight, accel=(), fps=0):
     # Imported here because the module reads macOS-only receipts at import time.
     from run_trial import ORIGINAL, ORIGINAL_SAVE, PREFLIGHT, R
     originals = lambda: sha(ORIGINAL) == R['source_game_sha256'] and sha(ORIGINAL_SAVE) == SAVE_HASH
@@ -290,7 +289,7 @@ def launch(dest, variant, hud, preflight, accel=(), record=False):
         subprocess.run(box + [str(folder / 'accel-test')], env=env, check=True, timeout=300)
         # env is needed because macOS strips DYLD_ variables when it starts sandbox-exec itself.
         command = ['/usr/bin/env', f'DYLD_INSERT_LIBRARIES={folder / "accel.dylib"}', f'X2A={",".join(accel)}',
-                   f'X2A_DIR={folder}'] + command
+                   f'X2A_DIR={folder}', f'X2A_FPS={fps}'] + command
     if preflight:
         print('Preflight passed. The game was not started.')
         return
@@ -303,16 +302,16 @@ def launch(dest, variant, hud, preflight, accel=(), record=False):
         proc = subprocess.Popen(box + command, env=env, cwd=str(dest), stdout=log, stderr=subprocess.STDOUT)
         (dest / 'running.json').write_text(json.dumps({'pid': proc.pid}))
         busy_during = {}
-        threading.Thread(target=observe, args=(dest, proc, busy_during, record), daemon=True).start()
+        threading.Thread(target=observe, args=(proc, busy_during), daemon=True).start()
         status = proc.wait()
     prefs = (dest / PREF).read_bytes()
     accel_log = accelerator_log(dest, wall) if accel else {}
     result = {
-        'run': dest.name, 'variant': variant, 'accel': list(accel), 'hud': hud, 'started': started, 'exit': status,
+        'run': dest.name, 'variant': variant, 'accel': list(accel), 'fps_limit': fps, 'hud': hud, 'started': started, 'exit': status,
         'busy_before': busy_before, 'busy_during': dict(busy_during),
         'seconds': round(time.monotonic() - clock, 1), **engine_markers(dest, wall), 'pipelines': pipelines(dest),
         'preferences_after': {name: values(prefs, path).get(name) for path, name, _, _ in VARIANTS[variant]},
-        **accel_log, 'recorded': record, 'frames': write_frames(dest, started, wall, accel_log) if hud else {},
+        **accel_log, 'frames': write_frames(dest, started, wall, accel_log) if hud else {},
         'crash_report': status != 0 and save_crash_report(dest, wall),
         'originals_unchanged': originals(), 'save_unchanged': sha(dest / SAVE) == SAVE_HASH,
     }
@@ -356,8 +355,8 @@ def main():
     p.add_argument('variant', nargs='?', choices=sorted(VARIANTS))
     p.add_argument('--preflight', action='store_true')
     p.add_argument('--hud', action='store_true', help="show Apple's Metal performance HUD")
-    p.add_argument('--record', action='store_true', help='take regular stack samples, which slows the game a little')
     p.add_argument('--accel', default='', help='comma-separated: ' + ', '.join(ACCEL_PARTS))
+    p.add_argument('--fps', type=int, default=0, help='hold Metal frames to this even pace; needs the metal part')
     p.add_argument('--name', help='run folder name, defaults to the variant')
     p.add_argument('--capture', action='store_true')
     p.add_argument('--report', action='store_true')
@@ -379,7 +378,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         print(f'Preparing a fresh isolated copy for "{name}". Please wait for LAUNCH.', flush=True)
         dest = stage(a.variant, name)
-        launch(dest, a.variant, a.hud, a.preflight, accel, a.record)
+        launch(dest, a.variant, a.hud, a.preflight, accel, a.fps)
 
 
 if __name__ == '__main__':

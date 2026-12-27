@@ -2,17 +2,21 @@
 //
 // Inserted with DYLD_INSERT_LIBRARIES into an isolated copy. It never edits code. It swaps entries in
 // tables of function pointers, and only after the executable's UUID and every original entry match.
-// The X2A variable picks parts: alloc, find, loc, read, metal. Any other value only records timings.
+// The X2A variable picks parts: alloc, find, loc, read, text, wait, metal, trace. Any other value only
+// records timings. X2A_FPS holds the frame rate to an even pace and needs the metal part.
 #include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <mach/mach.h>
+#include <mach/mach_time.h>
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <mach-o/nlist.h>
 #include <malloc/malloc.h>
 #include <pthread.h>
+#include <sched.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <stdatomic.h>
 #include <stdbool.h>
@@ -20,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ucontext.h>
 #include <time.h>
 #include <unistd.h>
 #include "accel.h"
@@ -28,7 +33,7 @@
 static uintptr_t base;  // runtime address of image offset 0
 static int log_fd = -1;
 static char dir[1024];
-static uint64_t t0;
+static uint64_t t0, pause_ticks;
 
 static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
 
@@ -238,12 +243,29 @@ static size_t import_fread(void *into, size_t size, size_t count, FILE *f) {
     return n;
 }
 
+// ---------------------------------------------------------------- text and wait
+static _Atomic uint64_t pauses;
+
+static int import_tolower(int c) { return x2a_fold(c, __tolower); }
+
+// The game thread yields in a tight loop while the file thread fills its buffer. Only that loop pauses.
+static int import_yield(void) {
+    static _Thread_local x2a_spin spin;
+    if ((uintptr_t)__builtin_return_address(0) == base + 0x11eb86e && x2a_should_pause(&spin, now())) {
+        atomic_fetch_add_explicit(&pauses, 1, memory_order_relaxed);
+        mach_wait_until(mach_absolute_time() + pause_ticks);
+    }
+    return sched_yield();
+}
+
 // ---------------------------------------------------------------- metal
 // When a shader pipeline fails to build, Feral's renderer ignores the error and draws anyway, which
 // crashes the driver. Skip those draws, and record what failed.
 #define V_ENCODER 0x3289870
 #define S_PIPELINE 0x32eb418
 #define S_LIBRARY 0x32eb510
+#define S_DRAWABLE 0x32eb430
+#define S_PRESENT 0x32eb088
 typedef uint64_t (*call_fn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
 #define DRAWS 12
 static const uint16_t draw_slot[DRAWS] = {0x158, 0x160, 0x168, 0x170, 0x178, 0x180, 0x188, 0x190, 0x1c0, 0x1c8, 0x1d0, 0x1d8};
@@ -404,6 +426,40 @@ static id new_library(id self, SEL command, id source, id options, id *error) {
     return library;
 }
 
+// ---- frames. A slow frame is logged with the time each known cause took since the frame before it.
+#define SLOW_MS 60
+static _Atomic uint64_t gc_ns, drawable_ns, frame_start;
+static _Atomic bool startup_done;
+static uint64_t gc_start;
+static double frame_seconds;
+static pthread_t render_thread;
+
+static void gc_began(void) { gc_start = now(); }
+static void gc_ended(void) { atomic_fetch_add_explicit(&gc_ns, now() - gc_start, memory_order_relaxed); }
+
+static id next_drawable(id self, SEL command) {
+    (void)command;
+    static uint64_t before[5];
+    uint64_t start = now(), last = atomic_load(&frame_start);
+    uint64_t after[5] = {atomic_load(&pipeline_ns), atomic_load(&library_ns), atomic_load(&gc_ns), atomic_load(&read_ns), atomic_load(&drawable_ns)};
+    double ms[5];
+    for (int i = 0; i < 5; i++) ms[i] = (double)(after[i] - before[i]) / 1e6, before[i] = after[i];
+    if (last && start - last > SLOW_MS * 1000000ull && atomic_load(&startup_done))
+        note("SLOW FRAME total=%.0f pipelines=%.0f shaders=%.0f gc=%.0f read=%.0f drawable=%.0f", (double)(start - last) / 1e6, ms[0], ms[1], ms[2], ms[3], ms[4]);
+    render_thread = pthread_self();
+    atomic_store(&frame_start, start);
+    id drawable = SEND(id)(self, sel("nextDrawable"));
+    atomic_fetch_add_explicit(&drawable_ns, now() - start, memory_order_relaxed);
+    return drawable;
+}
+
+// Frames that alternate between two durations look uneven. Holding each on screen for the same time does not.
+static void present(id self, SEL command, id drawable) {
+    (void)command;
+    if (frame_seconds > 0) SEND(void, id, double)(self, sel("presentDrawable:afterMinimumDuration:"), drawable, frame_seconds);
+    else SEND(void, id)(self, sel("presentDrawable:"), drawable);
+}
+
 static bool start_metal(void) {
     sel = (SEL (*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
     msg = dlsym(RTLD_DEFAULT, "objc_msgSend");
@@ -411,16 +467,19 @@ static bool start_metal(void) {
     bool (*add)(id, SEL, void *, const char *) = (bool (*)(id, SEL, void *, const char *))dlsym(RTLD_DEFAULT, "class_addMethod");
     if (!sel || !msg || !get_class || !add) return false;
     id root = get_class("NSObject");
-    SEL *pipeline = AT(SEL *, S_PIPELINE), *library = AT(SEL *, S_LIBRARY);
+    SEL *pipeline = AT(SEL *, S_PIPELINE), *library = AT(SEL *, S_LIBRARY), *drawable = AT(SEL *, S_DRAWABLE), *shown = AT(SEL *, S_PRESENT);
     SEL mine_pipeline = sel("x2a_newRenderPipelineStateWithDescriptor:error:"), mine_library = sel("x2a_newLibraryWithSource:options:error:");
-    if (*pipeline != sel("newRenderPipelineStateWithDescriptor:error:") || *library != sel("newLibraryWithSource:options:error:")) {
+    SEL mine_drawable = sel("x2a_nextDrawable"), mine_present = sel("x2a_presentDrawable:");
+    if (*pipeline != sel("newRenderPipelineStateWithDescriptor:error:") || *library != sel("newLibraryWithSource:options:error:") ||
+        *drawable != sel("nextDrawable") || *shown != sel("presentDrawable:")) {
         note("SKIP metal: unexpected selectors");
         return false;
     }
     for (int i = 0; i < DRAWS; i++)
         if (*AT(uintptr_t *, V_ENCODER + draw_slot[i]) != base + draw_code[i]) return false;
     if (*AT(uintptr_t *, V_ENCODER + 0x38) != base + 0x18f5290 || *AT(uintptr_t *, V_ENCODER + 0x1f0) != base + 0x18f4ef0) return false;
-    if (!add(root, mine_pipeline, (void *)new_pipeline, "@@:@^@") || !add(root, mine_library, (void *)new_library, "@@:@@^@")) return false;
+    if (!add(root, mine_pipeline, (void *)new_pipeline, "@@:@^@") || !add(root, mine_library, (void *)new_library, "@@:@@^@") ||
+        !add(root, mine_drawable, (void *)next_drawable, "@@:") || !add(root, mine_present, (void *)present, "v@:@")) return false;
     set_pipeline_orig = AT(call_fn, 0x18f5290);
     begin_orig = AT(call_fn, 0x18f4ef0);
     for (int i = 0; i < DRAWS; i++) {
@@ -431,7 +490,94 @@ static bool start_metal(void) {
     swap(V_ENCODER + 0x1f0, 0x18f4ef0, (void *)hook_begin);
     *pipeline = mine_pipeline;
     *library = mine_library;
+    *drawable = mine_drawable;
+    *shown = mine_present;
+    const char *fps = getenv("X2A_FPS");
+    if (fps && atof(fps) > 0) frame_seconds = 1 / atof(fps) - .001;  // just under, so rounding never adds a refresh
     return true;
+}
+
+// ---------------------------------------------------------------- trace
+// Ask the game and render threads where they are, four times a second and all through a slow frame. Each walks its own
+// stack in a signal handler, reading only the part of the stack in use.
+#define DEPTH 24
+#define STACKS 8192
+static struct { _Atomic uint32_t ready; bool render, late; uint64_t at; int depth; uintptr_t pc[DEPTH]; } stacks[STACKS];
+static _Atomic uint32_t stacks_taken;
+static _Atomic bool late;
+
+static void on_trace(int number, siginfo_t *info, void *context) {
+    (void)number, (void)info;
+    int saved = errno;
+    uint32_t n = atomic_fetch_add(&stacks_taken, 1);
+    if (n < STACKS) {
+        const ucontext_t *u = context;
+        uintptr_t top = (uintptr_t)pthread_get_stackaddr_np(pthread_self()), low = u->uc_mcontext->__ss.__rsp;
+        uintptr_t frame = u->uc_mcontext->__ss.__rbp;
+        int depth = 0;
+        stacks[n].pc[depth++] = u->uc_mcontext->__ss.__rip;
+        while (depth < DEPTH && frame >= low && frame + 16 <= top && !(frame & 7)) {
+            uintptr_t next = ((uintptr_t *)frame)[0];
+            stacks[n].pc[depth++] = ((uintptr_t *)frame)[1];
+            if (next <= frame) break;
+            frame = next;
+        }
+        stacks[n].render = pthread_equal(pthread_self(), render_thread);
+        stacks[n].late = late;
+        stacks[n].at = now();
+        stacks[n].depth = depth;
+        atomic_store(&stacks[n].ready, 1);
+    }
+    errno = saved;
+}
+
+static pthread_t thread_named(const char *name) {
+    thread_act_array_t threads;
+    mach_msg_type_number_t count;
+    pthread_t found = NULL;
+    if (task_threads(mach_task_self(), &threads, &count)) return NULL;
+    for (mach_msg_type_number_t i = 0; i < count; i++) {
+        char seen[64] = "";
+        pthread_t p = pthread_from_mach_thread_np(threads[i]);
+        if (p && !pthread_getname_np(p, seen, sizeof seen) && !strcmp(seen, name)) found = p;
+        mach_port_deallocate(mach_task_self(), threads[i]);
+    }
+    vm_deallocate(mach_task_self(), (vm_address_t)threads, count * sizeof *threads);
+    return found;
+}
+
+// Game frames print as image offsets, others as the nearest exported name.
+static void write_stacks(void) {
+    static uint32_t written;
+    for (; written < STACKS && atomic_load(&stacks[written].ready); written++) {
+        char line[1600];
+        int n = 0;
+        for (int i = 0; i < stacks[written].depth && n < (int)sizeof line - 80; i++) {
+            Dl_info where = {0};
+            uintptr_t pc = stacks[written].pc[i];
+            dladdr((void *)pc, &where);
+            if ((uintptr_t)where.dli_fbase == base) n += snprintf(line + n, sizeof line - (size_t)n, " %#lx", (unsigned long)(pc - base));
+            else n += snprintf(line + n, sizeof line - (size_t)n, " %.60s", where.dli_sname ? where.dli_sname : "?");
+        }
+        note("STACK %s %s at %.3f:%s", stacks[written].late ? "slow" : "usual", stacks[written].render ? "render" : "game", (double)(stacks[written].at - t0) / 1e9, line);
+    }
+}
+
+static void trace_threads(bool regular) {
+    static pthread_t game;
+    static bool armed;
+    if (!armed) {
+        armed = true;
+        game = thread_named("WinMain");
+        struct sigaction act = {.sa_sigaction = on_trace, .sa_flags = SA_SIGINFO | SA_RESTART}, old;
+        if (!game || sigaction(SIGPROF, NULL, &old) || old.sa_handler != SIG_DFL || sigaction(SIGPROF, &act, NULL)) game = NULL;
+        note(game ? "trace on" : "SKIP trace");
+    }
+    uint64_t start = atomic_load(&frame_start);
+    late = start && now() - start >= SLOW_MS * 1000000ull;
+    if (!game || !start || !(late || regular) || atomic_load(&stacks_taken) >= STACKS) return;
+    pthread_kill(game, SIGPROF);
+    if (!pthread_equal(game, render_thread)) pthread_kill(render_thread, SIGPROF);
 }
 
 // ---------------------------------------------------------------- setup
@@ -487,9 +633,9 @@ static bool rebind(const struct mach_header_64 *h, const char *name, void *repla
 static void counters(void) {
 #define L(x) ((unsigned long long)atomic_load(&x))
     note("alloc malloc=%llu realloc=%llu foreign=%llu | find walks=%llu hits=%llu other=%llu s=%.2f | loc missing=%llu avoided=%llu | "
-         "read grown=%llu direct=%llu MB=%llu s=%.2f | metal pipelines=%llu s=%.2f failed=%llu shaders=%llu s=%.2f failed=%llu skipped=%llu",
+         "read grown=%llu direct=%llu MB=%llu s=%.2f pauses=%llu | metal pipelines=%llu s=%.2f failed=%llu shaders=%llu s=%.2f failed=%llu skipped=%llu",
          L(n_malloc), L(n_realloc), L(n_foreign), L(find_walks), L(find_hits), L(find_other), (double)L(find_ns) / 1e9,
-         L(loc_misses), L(loc_hits), L(precache_grown), L(direct_reads), L(direct_bytes) >> 20, (double)L(read_ns) / 1e9,
+         L(loc_misses), L(loc_hits), L(precache_grown), L(direct_reads), L(direct_bytes) >> 20, (double)L(read_ns) / 1e9, L(pauses),
          L(pipelines), (double)L(pipeline_ns) / 1e9, L(pipelines_failed), L(libraries), (double)L(library_ns) / 1e9, L(libraries_failed), L(skipped));
 }
 
@@ -535,17 +681,22 @@ static void thread_load(void) {
     since = time;
 }
 
-static void *watch(void *unused) {
-    (void)unused;
+static void *watch(void *trace) {
     const volatile int *running = AT(const volatile int *, 0x35d5ad0);
     bool started = false;
     for (int tick = 1;; tick++) {
         usleep(20000);
         if (!started && *running) {
             started = true;
+            // The engine calls each entry in two lists of callbacks around a collection. Take the last of each if free.
+            void **before = AT(void **, 0x364cf58), **after = AT(void **, 0x364cfa8);
+            if (!*before && !*after) *after = (void *)gc_ended, *before = (void *)gc_began;
+            else note("SKIP gc timing: callbacks in use");
+            atomic_store(&startup_done, true);
             note("ENGINE READY (startup finished, first menu frame next)");
             counters();
         }
+        if (started && trace) trace_threads(tick % 12 == 0), write_stacks();
         if (tick % 250 == 0) counters(), thread_load();
     }
     return NULL;
@@ -587,7 +738,16 @@ __attribute__((constructor)) static void start(void) {
         precache_orig = AT(precache_fn, 0x11eb4d0);
         if (swap(V_PRECACHE, 0x11eb4d0, (void *)hook_precache) && rebind(h, "_fread", (void *)import_fread)) note("read on");
     }
+    if (strstr(parts, "text")) note(rebind(h, "___tolower", (void *)import_tolower) ? "text on" : "SKIP text");
+    if (strstr(parts, "wait")) {
+        // The exact bytes of the polling loop, so the return address below is known to be the right one.
+        static const uint8_t loop[] = {0x0f, 0x57, 0xc0, 0xe8, 0x72, 0xe3, 0xfb, 0xff, 0x83, 0xbb, 0xd0, 0, 0, 0, 0, 0x75, 0xd9};
+        mach_timebase_info_data_t unit;
+        bool ok = !memcmp(AT(void *, 0x11eb866), loop, sizeof loop) && !mach_timebase_info(&unit);
+        if (ok) pause_ticks = 25000ull * unit.denom / unit.numer;
+        note(ok && rebind(h, "_sched_yield", (void *)import_yield) ? "wait on" : "SKIP wait");
+    }
     if (strstr(parts, "metal")) note(start_metal() ? "metal on" : "SKIP metal");
     pthread_t t;
-    if (!pthread_create(&t, NULL, watch, NULL)) pthread_detach(t);
+    if (!pthread_create(&t, NULL, watch, strstr(parts, "trace") ? &t0 : NULL)) pthread_detach(t);
 }

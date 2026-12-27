@@ -1,6 +1,6 @@
 # Intel executable: what limits it, and what to try
 
-Static analysis and re-reading of existing traces, 27 December 2026. **No variant below has been run in the game yet.** Addresses are file offsets in the retail executable, SHA-256 `850bd43e…`.
+Findings from 27 December 2026, oldest first. The first sections come from reading the executable and earlier traces. The numbered runs further down are results from the game. Addresses are file offsets in the retail executable, SHA-256 `850bd43e…`.
 
 ## The executable contains a Metal renderer
 
@@ -123,4 +123,36 @@ Metal runs now save the time of every frame and its GPU time (`frames.csv`), sum
 - **Hitches:** 82 of the 241 mission frames over 45 ms had GPU times under half the frame. The run built about 125 new pipelines during the mission, which took about 2 seconds with their shaders.
 - **Loading the save:** 31 to 33 seconds in both runs, although file reads took about 28 seconds in this one and 15 in the last. Disk speed is not what sets the load time.
 
-The shader that Metal rejects is `TSolidColorPS_3`, a plain fill used by the game's light propagation volumes. Turning off writes to its whole-number target did not help. The add-on now rebuilds the shader to write the same bits as whole numbers. It also logs the busiest threads every six seconds. Neither has run in the game yet.
+The shader that Metal rejects is `TSolidColorPS_3`, a plain fill used by the game's light propagation volumes. Turning off writes to its whole-number target did not help. The add-on now rebuilds the shader to write the same bits as whole numbers. It also logs the busiest threads every six seconds. Neither had run in the game when this was written.
+
+### Loading so far
+
+| | First baseline (11:35) | Runs 05 and 06 |
+| --- | ---: | ---: |
+| Launch to menu, timed by Erik | about 119 s | 67 s (run 06) |
+| Engine clock at the saves check | 65.4 s | 36.2 and 38.0 s |
+| Loading screen, Turn 2 save | 37.2 s | 31.4 and 33.2 s |
+| Map load, Turn 2 save | 9.9 s | 8.8 and 8.9 s |
+
+Same save and mods, but the runs were hours apart and differ in renderer, caches and background load. This is not a controlled comparison.
+
+Two earlier fixes were missing from those runs and are now parts of the add-on:
+
+- **`text`:** the engine calls the system's locale-aware `__tolower` for every letter it compares. The add-on answers for ASCII and passes everything else on. The same idea as an executable patch cut the map load from 10.5 to 8.0 seconds and the loading screen from 37.1 to 35.1 in one pair of runs. That patched executable later crashed once at startup, for a reason never found. The add-on changes no code, so it is a different implementation of the same idea.
+- **`wait`:** the game thread spins while the file thread fills its buffer, 26.8 million times in one run. After 200 microseconds, every 16th check now pauses for 25. In one pair of runs the loading screen went from 34.5 to 32.7 seconds and the map load from 9.2 to 9.8.
+
+### Stutter: two separate problems
+
+From the frame times of `fast-metal-06`, after loading:
+
+- **Hitches:** 34 frames took 100 ms or longer. They add up to 9.7 of the mission's 99 seconds. In nearly all of them the GPU was idle for most of the frame.
+- **Uneven pacing:** in seconds without a hitch, the game ran at 36 fps, but 61% of frames lasted 25 ms and 31% lasted 33 ms. Half of all frames differed in length from the one before. This looks like stutter even when nothing is slow.
+
+What is known about the hitches:
+
+- **During shots:** from 261 seconds on, frames over 100 ms added up to 2.9 seconds. Building new shaders and pipelines took 1.7 seconds in the same stretch, so it could explain up to about 60%.
+- **Earlier hitches:** building pipelines took almost no time around them, and little was read from disk. Their cause is unknown.
+- **Garbage collection:** the settings ask for it every 15 seconds. No regular hitch at that interval shows up, so it is not the main cause.
+- **Remembering pipelines between runs:** of the pipelines first used in the mission, 291 of 370 were already known from run 05, and took 0.07 seconds in total. The other 79 took 1.1 seconds. Saving the list would not help much. Building first-time pipelines ahead of time would.
+
+`4 - Record a Mission` now logs every frame over 60 ms with the time spent building pipelines, compiling shaders, collecting garbage, reading files and waiting for the display. It also records where the game and render threads were during the frame. `6 - Even Pacing` holds each frame on screen for the same time, at 30 fps. Neither has run in the game yet.

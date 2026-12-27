@@ -16,8 +16,9 @@ There is nothing here to install yet. Everything is tested on one machine, an M4
 | Work | State |
 | --- | --- |
 | Feral's unused Metal renderer | Runs the menu at about 78 fps and missions at about 30 fps, by the tester's reading of the on-screen counter. The add-on works around one shader that Metal rejects |
-| Load-time add-on (`intel/accel`) | Steady menu 67 seconds after launch in the one hand-timed run. No fair baseline yet. Saves load only slightly faster |
-| Earlier Intel patches | Small or unrepeated changes in load time |
+| Load-time add-on (`intel/accel`) | Menu in about 67 seconds, down from about 119. Loading screen for a late-game save in 31 to 33 seconds, down from 37. One tester, runs not matched |
+| Earlier Intel patches | The resource request patch is in every current build. Two more fixes are now in the add-on, not yet run there |
+| Stutter | Two separate problems found: long hitches and uneven frame pacing. Tests for both are ready |
 | Native port | Reads game packages and renders some original meshes and materials. Not playable |
 
 [Intel findings](docs/intel-findings.md) has the evidence, including what did not work.
@@ -26,7 +27,7 @@ There is nothing here to install yet. Everything is tested on one machine, an M4
 
 - `intel/`: trials, launchers and the load-time add-on for the Intel game.
 - `src/`, `tests/`, `tools/`: native port research and the first Intel patch tools.
-- `docs/`: findings and design notes. Start with [Intel findings](docs/intel-findings.md), [native port](docs/native-port.md) and [Metal renderer](docs/metal4-renderer.md).
+- `docs/`: findings and design notes. Start with [Intel findings](docs/intel-findings.md), [lessons for the port](docs/port-lessons.md), [native port](docs/native-port.md) and [Metal renderer](docs/metal4-renderer.md).
 
 The trial scripts expect the author's folder layout and exact game version, so they will not run elsewhere without changes.
 

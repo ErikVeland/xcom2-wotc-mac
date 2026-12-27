@@ -3,6 +3,8 @@
 #ifdef __APPLE__
 #include <malloc/malloc.h>
 #endif
+#include <ctype.h>
+#include <locale.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -113,7 +115,32 @@ static void test_reads(void) {
 }
 #endif
 
+static int system_calls;
+static int system_fold(int c) { return system_calls++, -c; }
+
+static void test_text_and_wait(void) {
+    CHECK(x2a_fold('A', system_fold) == 'a' && x2a_fold('Z', system_fold) == 'z' && x2a_fold('@', system_fold) == '@');
+    CHECK(x2a_fold('[', system_fold) == '[' && x2a_fold(0, system_fold) == 0 && !system_calls);
+    CHECK(x2a_fold(128, system_fold) == -128 && x2a_fold(-1, system_fold) == 1 && system_calls == 2);
+#ifdef __APPLE__
+    static const char *const names[] = {"C", "en_US.UTF-8", "en_AU.UTF-8", "tr_TR.UTF-8", "tr_TR.ISO8859-9", "lt_LT.UTF-8", "ja_JP.SJIS"};
+    for (size_t i = 0; i < sizeof names / sizeof *names; i++) {
+        if (!setlocale(LC_ALL, names[i])) continue;
+        for (int c = 0; c < 128; c++) CHECK(x2a_fold(c, system_fold) == __tolower(c));
+    }
+    setlocale(LC_ALL, "C");
+#endif
+    x2a_spin s = {0};
+    uint64_t t = 1000000000;
+    int early = 0, late = 0;
+    for (int i = 0; i < 200; i++) early += x2a_should_pause(&s, t += 1000);
+    for (int i = 0; i < 1600; i++) late += x2a_should_pause(&s, t += 1000);
+    CHECK(!early && late == 100);
+    CHECK(!x2a_should_pause(&s, t += 100000) && s.start == t);  // a gap starts a new wait
+}
+
 int main(void) {
+    test_text_and_wait();
     CHECK(x2a_is_mod_path(w("C:\\Feral\\Users\\Default\\AppData\\Roaming\\mods_lowercase\\268500_lowered/\\908638853\\*.*")));
     CHECK(!x2a_is_mod_path(w("..\\..\\XComGame\\Config\\*.ini")));
     CHECK(x2a_is_localization(w("..\\..\\XComGame\\Localization\\INT\\XComGame.INT")));

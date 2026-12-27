@@ -41,11 +41,13 @@ class Accelerator(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / 'Accel').mkdir()
             (Path(tmp) / 'Accel/accel.log').write_text(
-                '[    0.00] alloc on\n[    0.00] SKIP metal\n[   41.25] ENGINE READY (x)\n[   41.25] alloc malloc=5\n[   46.00] alloc malloc=9\n')
+                '[    0.00] alloc on\n[    0.00] SKIP metal\n[   41.25] ENGINE READY (x)\n[   41.25] alloc malloc=5\n[   46.00] alloc malloc=9\n'
+                '[   50.00] SLOW FRAME total=100 gc=90\n[   51.00] SLOW FRAME total=200 gc=0\n')
             out = pref_trial.accelerator_log(Path(tmp), 0)
         self.assertEqual(out['engine_ready_s'], 41.25)
         self.assertTrue(out['accel_last'].endswith('malloc=9'))
         self.assertEqual(len(out['accel_skipped_parts']), 1)
+        self.assertEqual(out['slow_frames'], {'count': 2, 'total_ms': 300, 'gc_ms': 90})
 
 
 class Transform(unittest.TestCase):
