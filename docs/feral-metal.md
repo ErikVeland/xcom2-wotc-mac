@@ -24,8 +24,8 @@ Each point is marked **run** (seen in the game), **code** (read from the executa
 
 ## Shaders and pipelines
 
-- **Naming:** each translated shader starts with a comment that gives the shader model, a checksum and the engine's name, such as `TSolidColorPS_3__LightPropagationShaders`. The function is `fragment_main_` or `vertex_main_` followed by the checksum, so a pipeline can be traced to its engine shaders.
-- **Cache:** `F3DWarmer.db` is an SQLite file. Its `objects` table lists shaders (`d3d.vs`, `d3d.ps`, `d3d.gs`, `d3d.cs`) and pipelines (`mtl.rp`, `mtl.cp`, `gl.rp`). `dependencies` holds the 16-byte ids of a pipeline's shaders. `state` holds the id of a compressed record in the `state` table.
+- **Naming:** each translated shader starts with a comment that gives the shader model, a checksum and the engine's name, such as `TSolidColorPS_3__LightPropagationShaders`. The function is `fragment_main_` or `vertex_main_` followed by the checksum, so a pipeline can be traced to its engine shaders. The checksum is bytes 4 to 19 of the original shader's DXBC header, read as four little-endian words.
+- **Cache:** `F3DWarmer.db` is an SQLite file. Its `objects` table lists shaders (`d3d.vs`, `d3d.ps`, `d3d.gs`, `d3d.cs`) and pipelines (`mtl.rp`, `mtl.cp`, `gl.rp`). `dependencies` holds the 16-byte ids of a pipeline's shaders. `state` holds the id of a compressed record in the `state` table. [`feral_metal_inventory.py`](../tools/feral_metal_inventory.py) reads all of this; see [Fidelity](#fidelity).
 - **Size:** a mission, the Avenger and the world map used 905 Metal pipelines and about 1,950 shaders.
 - **OpenGL records do not replace Metal ones:** 5,426 OpenGL pipelines are on record from earlier play, but only 194 of 548 Metal pipelines used the same pair of shaders.
 - **Cost:** a shader or pipeline built during play stops the frame. The longest single pipeline took 173 ms. macOS keeps built pipelines, but one later run had to build the menu's shaders again and spent about 11 seconds on it, so do not depend on that cache.
