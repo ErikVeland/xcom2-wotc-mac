@@ -162,6 +162,8 @@ expected.update({'__ZN25FMaterialShaderParameters4BindERK19FShaderParameterMap16
 ranges.update({'9bab90:9bb3c0': '15584ef39e708395e97092d8a69e580d101b30040e07fd1aa3f8cb7607fadf3f', '9bb4a0:9bb8d0': '0984691c635895ec60b098b0d6995aa3517398a9cb60d84ffd3beb189d21cc60'})
 expected.update({'__ZNK33FMaterialInstanceConstantResource15GetTextureValueE5FNamePPK8FTextureRK22FMaterialRenderContext': 4309599584, '__ZN9UMaterial24GetTextureParameterValueE5FNameRP8UTexture': 4296914624, '__ZN42FMaterialUniformExpressionTextureParameter24SerializationConstructorEv': 4309667424, '__ZTI42FMaterialUniformExpressionTextureParameter': 4348733216, '__ZTI24FDefaultMaterialInstance': 4348386128})
 ranges.update({'e04e60:e04eab': '9c500681d2d157086c2cb8dd5728ec6f4a5a391831f8473ac9ef790e7b796f42', 'e1a870:e1a940': '76cb2d93554add6b5eaa88a1aae9dc5bb9d0119b16a2ff76ad7cc8131ba1557e', 'df4560:df46a3': '28022659bd801f3948ea3efa7f542fe2c52f02c02827adc6a801ae8a15c46c14', '219280:21930e': '1f1ecdf76a620a599efc0b1e99c8304910f3d4f2dafcc27a12bbcd152a3b3ed1', '1db6c0:1db775': '011bb914bcf0bf9fff074ead873ec1d79c1b4bf1253a2fa6b36595e153d75007', 'e01370:e015c0': 'baef24b9b9dcad77546cee12525a491deba317a404e3c68ef5337f7653347bf8'})
+expected.update({'__ZN10FSceneViewC2EPK16FSceneViewFamilyP24FSceneViewStateInterfaceiS2_P35FSynchronizedActorVisibilityHistoryPK6AActorPK17UPostProcessChainPK20FPostProcessSettingsP18FViewElementDrawerffffRK7FMatrixSK_RK12FLinearColorSN_SN_RK4TSetIP19UPrimitiveComponent15DefaultKeyFuncsISQ_Lj0EE20FDefaultSetAllocatorERK30FRenderingPerformanceOverridesfj21FTemporalAAParametersyRK8FVector4jRK9TBitArrayI25FDefaultBitArrayAllocatorE': 4312158048, '__ZNK33FMaterialInstanceConstantResource14GetVectorValueE5FNameP12FLinearColorRK22FMaterialRenderContext': 4309599024, '__ZNK19FTextureLODSettings16GetSamplerFilterEPK8UTexture': 4297354320})
+ranges.update({'10650eb:1065102': '8f44ce9e44740a0de140d3cbacda4173d687f45bddee061c5511fee78ee6ebf5', 'c7fcf9:c7fd11': '800b747ccff130b3a09c594278cc2693a81e8df2941f1f62fd83afba4be3550b', 'c7fe48:c7fea0': '6916ecc9e94af264052635da8800c380f17694f78de75defb73eda790f93ca8d', '2191f0:21927a': '9f1492ada611dacfe6f4a44ef44d8d2012949e27a2bc88edfc1278d7b4da46bf', 'df4330:df4560': '0be5f4d0fdae1268d6e74971c451d9bff18860a9cb8516e696bedf410dce16d3', '246c50:246c89': 'fa3c0c2b1febc50fbc2723b631f9e84bdf97707a1cde6cf423f7072b88b36731'})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -285,4 +287,7 @@ with open(binary,"rb") as f:
  assert call(0xe1a890)==expected["__ZN33FMaterialUniformExpressionTexture9SerializeER8FArchive"]
  assert struct.unpack_from("<Q",m,0x32f1ad0)[0]==expected["__ZTI24FDefaultMaterialInstance"]
  assert struct.unpack_from("<Q",m,0x32f1af8)[0]==0x100219280
+ assert struct.unpack_from("<4f",m,0x27bb740)==(0.,0.,0.,1.)
+ assert 0x1010650f2+struct.unpack_from("<i",m,0x10650ee)[0]==0x1027bb740
+ assert struct.unpack_from("<Q",m,0x32f1af0)[0]==0x1002191f0
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")

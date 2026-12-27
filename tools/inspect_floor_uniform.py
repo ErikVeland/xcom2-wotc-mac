@@ -43,11 +43,18 @@ if __name__=="__main__":
    if d[off:off+4]!=b"RDEF":continue
    r=d[off+8:off+8+struct.unpack_from("<I",d,off+4)[0]];n,ro,target=struct.unpack_from("<3I",r,8)
    if target>>16!=0xffff:continue
-   textureSlots=[]
+   textureSlots=[];bufferSlots={}
    for j in range(n):
     s,ty,_,_,_,slot,count,_=struct.unpack_from("<8I",r,ro+j*32);label=r[s:r.index(0,s)].decode();wanted.append(f"R {cache.names[t][1:].decode()} {label} {ty} {slot} {count}")
+    if ty==0:bufferSlots[label]=slot
     if ty==2:
      i=int(label.removeprefix("PixelTexture2D_"));name2=namesByIndex[i];textureSlots.append(f"T {cache.names[t][1:].decode()} {slot} {i} {name2} {textureOverrides.get(name2,0)}")
+   no,co=struct.unpack_from("<II",r)
+   for j in range(no):
+    name,n,vo,size,flags,kind=struct.unpack_from("<6I",r,co+j*24);buffer=r[name:r.index(0,name)].decode()
+    for k in range(n):
+     name,off,size,flags,ty,default=struct.unpack_from("<6I",r,vo+k*24)
+     if flags&2:wanted.append(f"V {cache.names[t][1:].decode()} {buffer} {bufferSlots.get(buffer,4294967295)} {r[name:r.index(0,name)].decode()} {off} {size} {flags}")
    wanted.extend(textureSlots)
  pr=subprocess.Popen([str(probe),str(path),str(m.path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE);seen=[]
  try:

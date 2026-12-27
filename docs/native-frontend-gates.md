@@ -1202,3 +1202,36 @@ The native binary proof covers 106 exact exports and 121 pinned ranges.
 Raw BC5 support is opt-in; its GPU texture format/colour interpretation
 and sampler state are not yet claimed. No original fragment execution,
 game launch, original changes or fake menu.
+
+### Original RSM pixel constant-buffer input closure
+
+Opt-in complete SM4.1 constant-buffer variable reflection preserves
+original descriptor names, byte offsets, extents and flags. The
+selected original floor program FRSMPixelShader (0x5920f39e3ee4e847bc25416f9bd11ebc,
+logical bytecode offset 709008324, 4004 bytes) marks exactly three
+variables live: UniformPixelVector_0 at byte 688 / cb0 register 43,
+UniformPixelVector_2 at byte 720 / cb0 register 45, and
+DiffuseOverrideParameter at byte 48 / cb2 register 3. The larger
+regular base-pass program also uses renderer lighting and other
+constants; do not substitute the RSM reflection for it.
+
+The selected floor MIC has no SelectionColor or TintColor override.
+Its valid-resource default vector proxy returns false, so the
+compiled default vector expressions are the qualified declared values
+(0,0,0,1) and (1,1,1,0). Original FSceneView ctor sets
+DiffuseOverrideParameter to exactly (0,0,0,1), and original
+SetViewParameters/WithOverrides copies it into the pixel offset
+constant buffer. This qualifies the default unmodified/unselected
+declared scene inputs, not actual active RSM rendering. Runtime
+override selection is not observed.
+
+ARM64 and independent source oracle match the expanded variable
+witness SHA256 09a8ffd5ed6de615f334cd667812b348c0e392f01a678ad9dff8250c224487cc.
+Original binary proof 109 exact exports/127 pinned ranges.
+Sampler evidence: inherited Texture CDO explicitly TF_Linear; actual
+Nrm16/Normal are WorldNormalMap and other direct textures omit group.
+Installed SystemSettings defines anisotropic min/mag and point mip
+filter for World and WorldNormalMap; original GetSamplerFilter consults
+LOD group when texture filter is nonzero and clamps it to global limit.
+The runtime sampler policy, native BC5 format mapping and true mip chain
+state are still separate gates. No shader output was fabricated.

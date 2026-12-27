@@ -13,7 +13,7 @@ int main(int argc,char**argv){if(argc!=3)return 1;try{
  std::cout<<"H "<<ref<<" "<<map.offset<<" "<<map.tail<<" "<<map.end<<"\n";
  for(auto&v:rows){std::cout<<"U "<<v.kind<<" "<<v.index<<" "<<v.name;for(auto w:v.words)std::cout<<" "<<w;std::cout<<"\n";}
  for(auto&v:overrides){std::cout<<"O "<<v.kind<<" "<<v.name;for(auto w:v.words)std::cout<<" "<<w;std::cout<<"\n";}
- for(auto&f:map.factories)if(ascii_name(cm,f.factory)=="FLocalVertexFactory")for(auto&x:f.shaders){auto&h=dir.headers.at(x.shader);if(h.frequency!=3)continue;auto p=original_shader_program(h,read);auto name=ascii_name(cm,x.type);for(auto&b:p.bindings)std::cout<<"R "<<name<<" "<<b.name<<" "<<b.type<<" "<<b.slot<<" "<<b.count<<"\n";for(auto&x:floor_texture_slots(p,rows,overrides))std::cout<<"T "<<name<<" "<<x.slot<<" "<<x.expression<<" "<<x.name<<" "<<x.directOverride<<"\n";}
+ for(auto&f:map.factories)if(ascii_name(cm,f.factory)=="FLocalVertexFactory")for(auto&x:f.shaders){auto&h=dir.headers.at(x.shader);if(h.frequency!=3)continue;auto p=original_shader_program(h,read,true);auto name=ascii_name(cm,x.type);for(auto&b:p.bindings)std::cout<<"R "<<name<<" "<<b.name<<" "<<b.type<<" "<<b.slot<<" "<<b.count<<"\n";for(auto&v:p.variables)if(v.flags&2)std::cout<<"V "<<name<<" "<<v.buffer<<" "<<v.bufferSlot<<" "<<v.name<<" "<<v.offset<<" "<<v.size<<" "<<v.flags<<"\n";for(auto&x:floor_texture_slots(p,rows,overrides))std::cout<<"T "<<name<<" "<<x.slot<<" "<<x.expression<<" "<<x.name<<" "<<x.directOverride<<"\n";}
  tail.back()^=1;bool refused=false;try{(void)floor_uniform_expressions(cm,map,tail);}catch(const std::invalid_argument&){refused=true;}require(refused,"bad uniform tail accepted");
  std::cout<<"P\n"<<std::flush;
  }catch(const std::exception&e){std::cerr<<e.what()<<"\n";return 2;}}

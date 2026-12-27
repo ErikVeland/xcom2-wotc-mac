@@ -5,10 +5,11 @@
 #include <unordered_set>
 namespace xcom_native {
 struct DXBinding{std::string name;uint32_t type=0,returnType=0,dimension=0,samples=0,slot=0,count=0,flags=0;};
+struct DXConstantVariable{std::string buffer,name;uint32_t bufferSlot=0,offset=0,size=0,flags=0;};
 struct DXSignature{std::string kind,semantic;uint32_t index=0,system=0,type=0,reg=0,mask=0;};
 struct DXProgram{
  uint32_t version=0,instructions=0;
- std::vector<DXBinding>bindings;std::vector<DXSignature>signatures;
+ std::vector<DXBinding>bindings;std::vector<DXConstantVariable>variables;std::vector<DXSignature>signatures;
  std::vector<uint32_t>tokens;
 };
 inline std::string dx_string(std::span<const uint8_t>b,uint32_t at){
@@ -16,7 +17,7 @@ inline std::string dx_string(std::span<const uint8_t>b,uint32_t at){
  for(size_t i=at;i<b.size();++i){auto v=b[i];if(!v){require(!s.empty(),"DXBC empty identifier");return s;}require(v>=32&&v<=126&&s.size()<1024,"DXBC reflection string");s+=char(v);}
  throw std::invalid_argument("DXBC unterminated string");
 }
-inline DXProgram decode_dxbc(std::span<const uint8_t>b){
+inline DXProgram decode_dxbc(std::span<const uint8_t>b,bool decodeConstantVariables=false){
  require(b.size()>=32&&b.size()<=4u*1024*1024,"DXBC source extent");Cursor c{b};require(c.u32()==0x43425844,"DXBC magic");c.skip(16);require(c.u32()==1&&c.u32()==b.size(),"DXBC version/size");auto n=c.u32();require(n>=5&&n<=16,"DXBC chunk count");
  std::map<std::string,std::span<const uint8_t>> chunks;std::vector<std::pair<uint32_t,uint32_t>> ranges;
  for(uint32_t i=0;i<n;++i){auto at=c.u32();require(at>=32+4*n&&uint64_t(at)+8<=b.size(),"DXBC chunk offset");Cursor k{b,at};std::string kind;for(int j=0;j<4;++j)kind+=char(b[k.p++]);auto len=k.u32();require(uint64_t(at)+8+len<=b.size()&&chunks.emplace(kind,b.subspan(k.p,len)).second,"DXBC chunk size/identity");ranges.emplace_back(at,at+8+len);}
@@ -37,6 +38,20 @@ inline DXProgram decode_dxbc(std::span<const uint8_t>b){
  z.p=off;for(uint32_t i=0;i<nr;++i){
   DXBinding a;a.name=dx_string(r,z.u32());a.type=z.u32();a.returnType=z.u32();a.dimension=z.u32();a.samples=z.u32();a.slot=z.u32();a.count=z.u32();a.flags=z.u32();
   require(a.count>0&&a.count<=65536&&uint64_t(a.slot)+a.count<=65536,"DXBC resource binding range");out.bindings.push_back(std::move(a));
+ }
+ // SM4.1 RDEF uses 24-byte constant-buffer and 24-byte variable
+ // descriptors. Preserve names/byte extents, do not infer their values.
+ if(decodeConstantVariables){z.p=cbOff;std::set<std::string> bufferNames;
+ for(uint32_t i=0;i<cb;++i){
+  auto name=dx_string(r,z.u32());auto n=z.u32(),vo=z.u32(),size=z.u32(),flags=z.u32(),kind=z.u32();
+  require(bufferNames.insert(name).second&&n<=4096&&size<=65536&&uint64_t(vo)+uint64_t(n)*24<=r.size(),"DXBC constant variable table");
+  auto binding=std::find_if(out.bindings.begin(),out.bindings.end(),[&](auto&x){return x.type==0&&x.name==name;});
+  // Unbound reflected constant buffers are legal, preserve absence.
+  uint32_t slot=binding==out.bindings.end()?UINT32_MAX:binding->slot;
+  Cursor v{r,vo};std::set<std::string> names;
+  for(uint32_t j=0;j<n;++j){DXConstantVariable x;x.buffer=name;x.bufferSlot=slot;x.name=dx_string(r,v.u32());x.offset=v.u32();x.size=v.u32();x.flags=v.u32();auto type=v.u32(),defaults=v.u32();
+   require(names.insert(x.name).second&&x.size>0&&uint64_t(x.offset)+x.size<=size&&type<r.size()&&(!defaults||uint64_t(defaults)+x.size<=r.size()),"DXBC constant variable extent");out.variables.push_back(std::move(x));}
+ }
  }
  for(auto kind:{"ISGN","OSGN"}){
   auto sig=chunks.at(kind);Cursor q{sig};auto count=q.u32();auto constant=q.u32();

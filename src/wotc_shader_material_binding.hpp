@@ -55,8 +55,8 @@ inline ActualMaterialVariant bind_actual_material_variant(const PackageMetadata&
  }
  out.candidates=matches.size();if(matches.size()==1)out.compiled=matches.front();return out;
 }
-inline DXProgram original_shader_program(const ShaderHeader&h,const std::function<std::vector<uint8_t>(uint64_t,size_t)>&read){
- auto b=read(h.bytecode,h.size);require(b.size()==h.size,"shader original code extent");auto p=decode_dxbc(b);
+inline DXProgram original_shader_program(const ShaderHeader&h,const std::function<std::vector<uint8_t>(uint64_t,size_t)>&read,bool decodeConstantVariables=false){
+ auto b=read(h.bytecode,h.size);require(b.size()==h.size,"shader original code extent");auto p=decode_dxbc(b,decodeConstantVariables);
  require((h.frequency==3&&p.version>>16==0)||(h.frequency==0&&p.version>>16==1),"material shader bytecode stage");return p;
 }
 }
