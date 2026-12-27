@@ -35,6 +35,35 @@ expected={
 "__ZN6AActor9execSpawnER6FFramePv":0x100fff1f0,
 "__ZN6UWorld10SpawnActorEP6UClass5FNameRK13Feral_FVectorRK8FRotatorP6AActorjjSA_P5APawnjP6ULevel5ETeam":0x1000677e0,
 "_GWorld":0x1035f2d20}
+ranges.update({
+"606b69:606be1":"a92f0cc06d9723e1915a5840faa4be214197184a1631b314726c417de545d3ab",
+"607be9:607bf4":"3f44c299c9cdd198804cc8a70b6f05ded7b902be621b649ad292348d895233f5",
+"969525:969554":"ce8ae160863ef0b11a5c91ebc8e28aa2457009e5b1c9d2f06cce1e445f81fd4f",
+"73be4:73c05":"986d9fe32e0e01d48547f5c24f70f225141712e5650e5455f4e53b761c6c44d4",
+"96a7f0:96a916":"6626a7bf749ed2ee9ffae3c507234a00f33a0719d8a87cf2eef0c7217367f8c3",
+"96a916:96a942":"815532819b6433d8cf8b565ef75c7fe30b12e7057d516863fc889e2d5398b72a",
+"96a9ed:96aaa2":"af8091b6e49879e4670f51c4da67def934f03921d59d10e1d89c2d0e14fbd545",
+"96aac3:96ab93":"93b3f3c4d9fb2a64716c521b76fc0f3728c309b07cd43bf16ee16e828052b68c",
+"974bfe:974c1d":"ebbfcd6cc9f61deb74d17808d8e5e584b9d75dde27aa89fc7f1ce0b01c759ae5",
+"976306:97634d":"980f654ade0e1cd85bf1332f6f55b0357cc0081a24173d6352fd32be03b85074",
+"67700:677e0":"fac66dc4a88a139802ca9df7499bc988e035924225de268275e87a4d58e0cc5f"})
+expected.update({
+"__ZN11UGameEngine7LoadMapERK4FURLP13UPendingLevelR7FString":0x100604dd0,
+"__ZN7UObject11LoadPackageEP8UPackagePKDsj":0x10014bfa0,
+"__ZN7UObject23StaticFindObjectCheckedEP6UClassPS_PKDsj":0x100137be0,
+"__ZN7UObject9AddToRootEv":0x10011c510,
+"__ZN6UWorld4InitEv":0x10096a7f0,
+"__ZN6UWorld9SerializeER8FArchive":0x100969510,
+"__ZN10ULevelBase9SerializeER8FArchive":0x100073bd0,
+"__ZN7UObject9SerializeER8FArchive":0x1000fcf00,
+"__ZNK6ULevel12GetWorldInfoEv":0x100067700,
+"__ZNK6UWorld11GetGameInfoEv":0x100976300,
+"__ZN6UWorld11SetGameInfoERK4FURL":0x1009742a0,
+"__Z19MakePrimitiveOctreej":0x100315ae0,
+"__Z13AllocateSceneP6UWorldjj":0x10106fa40,
+"__ZN6UWorld10SpawnBrushEv":0x10006a180,
+"__ZN6UModelC1EP6ABrushj":0x1002fa410,
+"__ZN6ULevel13SortActorListEv":0x1000787c0})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -98,4 +127,16 @@ with open(binary,"rb") as f:
  assert call(0x1386af)==0x10243ea98 # _memcpy stub
  assert call(0x14e9b9)==expected["__ZN7UObject14InitPropertiesEPhiP6UClassS0_iPS_S3_P22FObjectInstancingGraph"]
  assert call(0xfff59a)==expected["__ZN6UWorld10SpawnActorEP6UClass5FNameRK13Feral_FVectorRK8FRotatorP6AActorjjSA_P5APawnjP6ULevel5ETeam"]
- print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/Spawn ranges; TimeLimit offset 0x2a4 outside parent 0x288 inside 0x4d0")
+ assert m[0x29a8382:0x29a8394].decode("utf-16le")=="TheWorld\0"
+ for callsite,symbol in {
+  0x606b75:"__ZN7UObject11LoadPackageEP8UPackagePKDsj",
+  0x606bc2:"__ZN7UObject23StaticFindObjectCheckedEP6UClassPS_PKDsj",
+  0x606bd4:"__ZN7UObject9AddToRootEv",0x606bdc:"__ZN6UWorld4InitEv",
+  0x607bef:"__ZN6UWorld11SetGameInfoERK4FURL",
+  0x969525:"__ZN7UObject9SerializeER8FArchive",0x73be4:"__ZN7UObject9SerializeER8FArchive",
+  0x96a8a5:"__Z19MakePrimitiveOctreej",0x96a8f5:"__Z13AllocateSceneP6UWorldjj",
+  0x96a9f0:"__ZN6UWorld10SpawnBrushEv",0x96aa88:"__ZN6UModelC1EP6ABrushj",
+  0x96ab8e:"__ZN6ULevel13SortActorListEv",
+  0x974c11:"__ZN6UWorld10SpawnActorEP6UClass5FNameRK13Feral_FVectorRK8FRotatorP6AActorjjSA_P5APawnjP6ULevel5ETeam"}.items():assert call(callsite)==expected[symbol]
+ assert 0x100606bce+struct.unpack_from("<i",m,0x606bca)[0]==expected["_GWorld"]
+ print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/Spawn ranges; verified LoadMap -> TheWorld -> GWorld -> Init -> SetGameInfo dependency")
