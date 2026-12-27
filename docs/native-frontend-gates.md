@@ -279,3 +279,109 @@ properties, configuration/native runtime initialization semantics, qualified
 GetIntOption/Clamp implementation and full branch target mapping. Pure
 mathematical Clamp behavior alone is not sufficient to construct an actual
 Engine state; no real menu is claimed.
+
+## Inherited startup baseline and option semantics inspection
+During the controlled Intel A/B and concurrent Duo build, no new compilation,
+game launch, foreground action or profiling was performed. Reproducible
+inspection-only tool tools/inspect_startup_inherited.py reads bounded local
+wrapper blocks and the installed/copy-only configuration evidence.
+
+Both actual startup class chains extend Core.Object -> Engine.Actor ->
+Engine.Info -> Engine.GameInfo -> XComGame.XComGameInfo; Startup ends in
+XComStartupGameInfo, MainMenu adds XComMainMenuGameInfoNativeBase then
+XComMainMenuGame. All eight distinct CDO envelopes terminate exactly,
+69 tags total, including bounded opaque array and struct envelopes. The three
+specific property declarations and serialized contents:
+- MaxPlayers: Engine.GameInfo IntProperty, flags 0x44000, declared value 16
+  at CDO tag byte 272; no subclass override.
+- MaxPlayersAllowed: Engine.GameInfo IntProperty, flags 0, declared value
+  32 at CDO tag byte 300; no subclass override.
+- bUsingArbitration: Engine.GameInfo BoolProperty, flags 0, absent from all
+  eight serialized CDOs. Absence is not interpreted as the value of a real
+  constructed/configured runtime instance.
+
+Installed BaseGame.ini sets Engine.GameInfo.MaxPlayers=16; installed
+DefaultGame.ini explicitly BasedOn that file and sets
+DefaultGame=XComGame.XComStartupGameInfo. The isolated generated XComGame.ini
+copy has those same values. Actual source config digests are retained in
+scratch inherited-inspection.log, not a claim about runtime config precedence.
+No active user configuration or saves read.
+
+Actual option-method envelopes have exact serialized and expanded-memory
+extents, with all 11 branch targets on observed token boundaries:
+| Method | Serialized | Memory | Branches |
+|---|---:|---:|---:|
+| GetIntOption | 59 | 87 | 1 |
+| ParseOption | 82 | 118 | 3 |
+| GrabOption | 162 | 222 | 5 |
+| GetKeyValue | 100 | 140 | 2 |
+Native index identities are independently resolved in actual Core.Object:
+122 EqualEqual_StrStr, 123 NotEqual_StrStr, 124 ComplementEqual_StrStr,
+126 InStr, 127 Mid, 128 Left, 146 Add_IntInt, 153 GreaterEqual_IntInt,
+251 Clamp. GetIntOption contains primitive cast 0x4a. Original installed
+Mach-O static symbol table scan did not expose these Core native wrapper
+symbols or a native registration table symbol. Their declarations are proven,
+but the native implementations and exact edge behavior are not thereby proven.
+
+Design gates:
+1. Recreate only the declared inherited default baseline, preserve provenance
+   and opaque/unserialized fields; don't treat as a constructed game object.
+2. Parse exact option method token trees, stored/memory positions and legal
+   statement branch destinations; no execution of an incomplete profile.
+3. Bind actual virtual method signatures and real function argument aliases.
+4. For native primitives, require independently verified semantics or a
+   clearly distinguished candidate reference model, with bounded valid input
+   domain; fail closed on unsupported/ambiguous cases. No fabricated native
+   result. Primitive declaration identity and mathematical names alone do
+   not prove original native runtime behavior.
+5. Genuine instance construction/config application and state initialization
+   remain prerequisites to executing the real arbitration conditional.
+
+The option branch-target audit is stronger than generic token bounds: all 11
+actual destinations match top-level statement starts. Typed formal metadata
+was independently read, including GrabOption Options/Result out strings,
+GetKeyValue Key/Value out strings, and typed return slots. Every actual InStr
+call includes three EmptyParm optional slots (bSearchFromRight, bIgnoreCase,
+StartPos), every Mid call includes one EmptyParm optional Count. Actual Core
+native declaration stubs contain only Nothing placeholders followed by
+NativeParm object references, not the default values or native implementations.
+InStr 30/50 stored/memory, Mid 18/30, Clamp 17/29. Thus optional default
+behavior cannot honestly be recovered from these package declarations alone.
+This narrows the original-native verification scope. No assumptions about
+case behavior, default search position, omitted substring count or arithmetic
+edge semantics were installed as verified native implementations.
+
+## Native declared inherited baseline and actual option AST/VM checkpoint
+After both Intel comparison runs were confirmed normally exited, sequential
+low-priority native ARM64 and translated x86_64 tests were run with no XCOM
+process, no gameplay launch and no heavy profiles.
+
+Original C++ inherited baseline reader now matches independent Python for the
+two real class chains. All CDO tag envelopes consumed to exact terminal;
+only Array/Struct contents remain explicitly opaque. Scalar field identities
+resolve uniquely through the actual superclass chain. The explicit 16/32
+CDO values and matching installed/generated config witnesses are proven.
+bUsingArbitration remains unknown and no actual object construction/config
+precedence is claimed.
+
+Original native option instruction-tree decoder verifies all four actual
+Engine methods, exact 403 stored / 567 expanded memory bytes, all 11
+top-level branch destinations, actual method/native call identities, and
+literal/optional argument counts. All nine native declarations have exact
+index and actual function flags/formal type/direction; no native behavior
+is installed. The typed VM executes actual GetIntOption -> ParseOption ->
+GrabOption on two explicit fixture inputs (empty and a MaxPlayers option).
+Both consistently stop before the first unverified native operation:
+Core.Object.Left, index 128, neither omitted nor guessed arguments.
+No accepted return value or input mutation is produced. ARM64 and Rosetta
+match the independent inspection receipt and exact physical-byte oracle,
+ordered witness SHA256 e057ecbcd5a32b6322688c02c09b52d7c520173393558c35bcb3b3e00c6fd83b.
+
+Both architectures also complete original synthetic typed true/false branches,
+integer return, out-string assignment/commit and rollback after a deliberately
+unimplemented native call. Refuse nested branch targets, malformed CDO
+terminal, duplicate selected config and config/CDO disagreement. This is
+real interpreter behavior in the bounded domain, not a simulated menu.
+The actual original native implementation bodies/optional defaults remain
+unqualified, and actual GameInfo instance construction and arbitration state
+must not be invented.
