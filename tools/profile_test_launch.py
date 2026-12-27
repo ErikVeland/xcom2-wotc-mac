@@ -53,14 +53,14 @@ def capture(pid, parent_pid, exe, folder, stop, schedule=SCHEDULE):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('root',type=Path)
-    p.add_argument('variant',choices=['Baseline','Patched'])
+    p.add_argument('variant',choices=['Baseline','Patched','Allocator'])
     a=p.parse_args()
     root=a.root.resolve(strict=True)
     if root.name!='PerformancePatch-20261227' or not (root/'receipt.json').is_file():
         raise SystemExit('Expected the existing isolated test directory')
     v=root/a.variant
     exe=v/'XCOM 2 WotC.app/Contents/MacOS/XCOM 2 WotC'
-    runner=root/'run_test.py'
+    runner=root/('run_allocator_test.py' if a.variant=='Allocator' else 'run_test.py')
     if not exe.is_file() or exe.is_symlink() or not runner.is_file():
         raise SystemExit('Isolated test path unavailable')
     os.umask(0o077)
