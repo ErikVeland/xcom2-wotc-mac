@@ -1,0 +1,512 @@
+// Load-time accelerator for Feral's Intel build of XCOM 2: War of the Chosen (macOS 1.3.2).
+//
+// Inserted with DYLD_INSERT_LIBRARIES into an isolated copy. It never edits code. It swaps entries in
+// tables of function pointers, and only after the executable's UUID and every original entry match.
+// The X2A variable picks parts: alloc, find, loc, read, metal. Any other value only records timings.
+#include <ctype.h>
+#include <dlfcn.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <mach-o/nlist.h>
+#include <malloc/malloc.h>
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include "accel.h"
+#include "mimalloc.h"
+
+static uintptr_t base;  // runtime address of image offset 0
+static int log_fd = -1;
+static char dir[1024];
+static uint64_t t0;
+
+static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW); }
+
+static void note(const char *format, ...) {
+    if (log_fd < 0) return;
+    char line[2048];
+    int n = snprintf(line, sizeof line, "[%8.2f] ", (double)(now() - t0) / 1e9);
+    va_list args;
+    va_start(args, format);
+    n += vsnprintf(line + n, sizeof line - (size_t)n - 1, format, args);
+    va_end(args);
+    if (n > (int)sizeof line - 2) n = sizeof line - 2;
+    line[n++] = '\n';
+    write(log_fd, line, (size_t)n);
+}
+
+#define AT(type, offset) ((type)(base + (offset)))
+
+static bool swap(uintptr_t slot, uintptr_t expected, void *replacement) {
+    uintptr_t *entry = AT(uintptr_t *, slot);
+    if (*entry != base + expected) {
+        note("SKIP slot %#lx: unexpected entry", (unsigned long)slot);
+        return false;
+    }
+    *entry = (uintptr_t)replacement;
+    return true;
+}
+
+// ---------------------------------------------------------------- alloc
+// The engine asks for at least 32-byte alignment on every allocation, so each one takes the system
+// allocator's slow aligned path, and every resize is allocate + copy + free.
+#define V_MALLOC 0x33020d0
+#define V_REALLOC 0x33020d8
+#define V_FREE 0x33020e0
+
+typedef void *(*engine_realloc_fn)(void *, void *, uint32_t, uint32_t);
+typedef void (*engine_free_fn)(void *, void *);
+static engine_free_fn free_orig;
+static _Atomic uint64_t n_malloc, n_realloc, n_foreign;
+
+static bool ours(const void *p) { return mi_is_in_heap_region(p); }
+
+static void *hook_malloc(void *self, uint32_t size, uint32_t align) {
+    (void)self;
+    atomic_fetch_add_explicit(&n_malloc, 1, memory_order_relaxed);
+    return x2a_alloc(size, align);
+}
+
+static void hook_free(void *self, void *p) {
+    if (!p) return;
+    if (ours(p)) mi_free(p);
+    else {
+        atomic_fetch_add_explicit(&n_foreign, 1, memory_order_relaxed);
+        free_orig(self, p);
+    }
+}
+
+static void *hook_realloc(void *self, void *p, uint32_t size, uint32_t align) {
+    atomic_fetch_add_explicit(&n_realloc, 1, memory_order_relaxed);
+    if (!p) return x2a_alloc(size, align);
+    if (!size) {
+        hook_free(self, p);
+        return NULL;
+    }
+    if (ours(p)) return x2a_resize(p, size, align);
+    void *fresh = x2a_alloc(size, align);
+    if (fresh) {
+        size_t old = malloc_size(p);
+        memcpy(fresh, p, old < size ? old : size);
+    }
+    hook_free(self, p);
+    return fresh;
+}
+
+// The engine and the system allocator used to be the same heap, so tolerate memory crossing over.
+static void import_free(void *p) {
+    if (p && ours(p)) mi_free(p);
+    else free(p);
+}
+static void *import_realloc(void *p, size_t size) {
+    return p && ours(p) ? mi_realloc(p, size) : realloc(p, size);
+}
+static size_t import_malloc_size(const void *p) { return p && ours(p) ? mi_usable_size(p) : malloc_size(p); }
+
+// ---------------------------------------------------------------- shared file manager entries
+#define V_FINDFILES 0x30c3610
+#define V_FILESIZE 0x30c3670
+#define V_DEFAULT_PATH 0xb0  // both return an FString through a hidden first argument
+#define V_USER_PATH 0xb8
+
+typedef void *(*path_fn)(FString *, void *, const uint16_t *);
+typedef void (*findfiles_fn)(void *, FStringArray *, const uint16_t *, int, int);
+typedef int (*filesize_fn)(void *, const uint16_t *);
+static findfiles_fn findfiles_orig;
+static filesize_fn filesize_orig;
+
+static void *engine_realloc(void *p, uint32_t size) {
+    return AT(void *(*)(void *, uint32_t, uint32_t), 0x11dcf10)(p, size, 8);
+}
+static void engine_free(void *p) { AT(void (*)(void *), 0x11d3d60)(p); }
+
+// ---------------------------------------------------------------- find
+// Mod folders are listed several times during startup, and each listing walks the folder separately
+// for files and for subfolders. Walk each folder once and answer the rest from memory.
+static pthread_mutex_t find_lock = PTHREAD_MUTEX_INITIALIZER;
+static x2a_table listings;
+static _Atomic uint64_t find_hits, find_walks, find_other, find_ns;
+
+static bool walk(const uint16_t *path, x2a_listing *out) {
+    _Alignas(16) uint8_t data[1024];
+    intptr_t h = AT(intptr_t (*)(const uint16_t *, void *), 0x1961d80)(path, data);
+    if (h == -1) return true;
+    bool ok = true;
+    do {
+        uint32_t attributes;
+        memcpy(&attributes, data, 4);
+        ok = x2a_listing_add(out, (const uint16_t *)(data + 0x2c), (attributes & 0x10) != 0) && ok;
+    } while (AT(int (*)(intptr_t, void *), 0x1962850)(h, data));
+    AT(void (*)(intptr_t), 0x1962910)(h);
+    return ok;
+}
+
+static void hook_findfiles(void *self, FStringArray *out, const uint16_t *pattern, int files, int dirs) {
+    static const uint16_t none[1];
+    if (!pattern || out->num || !x2a_is_mod_path(pattern)) {
+        atomic_fetch_add_explicit(&find_other, 1, memory_order_relaxed);
+        findfiles_orig(self, out, pattern, files, dirs);
+        return;
+    }
+    uint64_t start = now();
+    pthread_mutex_lock(&find_lock);
+    x2a_listing *l = x2a_table_get(&listings, pattern);
+    pthread_mutex_unlock(&find_lock);
+    if (l) atomic_fetch_add_explicit(&find_hits, 1, memory_order_relaxed);
+    else {
+        // Same order as the original: the user's copy of the folder first, then the installed one.
+        uintptr_t *v = *(uintptr_t **)self;
+        FString def = {0}, user = {0};
+        x2a_listing fresh = {0};
+        ((path_fn)v[V_DEFAULT_PATH / 8])(&def, self, pattern);
+        ((path_fn)v[V_USER_PATH / 8])(&user, self, def.num ? def.data : none);
+        bool ok = walk(user.num ? user.data : none, &fresh);
+        fresh.split = fresh.count;
+        ok = walk(def.num ? def.data : none, &fresh) && ok;
+        engine_free(user.data);
+        engine_free(def.data);
+        atomic_fetch_add_explicit(&find_walks, 1, memory_order_relaxed);
+        if (!ok) {
+            x2a_listing_clear(&fresh);
+            findfiles_orig(self, out, pattern, files, dirs);
+            return;
+        }
+        pthread_mutex_lock(&find_lock);
+        l = x2a_table_put(&listings, pattern, &fresh);
+        pthread_mutex_unlock(&find_lock);
+        if (!l) {
+            findfiles_orig(self, out, pattern, files, dirs);
+            return;
+        }
+    }
+    x2a_listing_emit(l, out, files, dirs, engine_realloc);
+    atomic_fetch_add_explicit(&find_ns, now() - start, memory_order_relaxed);
+}
+
+// ---------------------------------------------------------------- loc
+// Each text lookup probes every mod for a localisation file, and most mods have none. The engine
+// remembers files it found but not files it missed. Remember the misses.
+static pthread_mutex_t loc_lock = PTHREAD_MUTEX_INITIALIZER;
+static x2a_table misses;
+static _Atomic uint64_t loc_hits, loc_misses;
+
+static int hook_filesize(void *self, const uint16_t *path) {
+    if (!path || !x2a_is_localization(path)) return filesize_orig(self, path);
+    pthread_mutex_lock(&loc_lock);
+    bool missing = x2a_table_get(&misses, path) != NULL;
+    pthread_mutex_unlock(&loc_lock);
+    if (missing) {
+        atomic_fetch_add_explicit(&loc_hits, 1, memory_order_relaxed);
+        return -1;
+    }
+    int size = filesize_orig(self, path);
+    if (size == -1) {
+        x2a_listing empty = {0};
+        pthread_mutex_lock(&loc_lock);
+        x2a_table_put(&misses, path, &empty);
+        pthread_mutex_unlock(&loc_lock);
+        atomic_fetch_add_explicit(&loc_misses, 1, memory_order_relaxed);
+    }
+    return size;
+}
+
+// ---------------------------------------------------------------- read
+// Uncompressed packages arrive in 32 KB requests that each round trip to a file thread while the game
+// thread spins, and the C library fills each one in 4 KB pieces. Ask for more, and read it directly.
+#define V_PRECACHE 0x3231898
+#define READ_AHEAD (256 * 1024)
+typedef int (*precache_fn)(uint8_t *, int, int);
+static precache_fn precache_orig;
+static _Atomic uint64_t precache_grown, direct_reads, direct_bytes, read_ns;
+
+static int hook_precache(uint8_t *ar, int offset, int count) {
+    int32_t size = *(int32_t *)(ar + 0xa0), from = *(int32_t *)(ar + 0xac), to = *(int32_t *)(ar + 0xb4);
+    void *chunks = *(void **)(ar + 0xd8);
+    int want = x2a_grow_read(offset, count, size, from, to, chunks != NULL, READ_AHEAD);
+    if (want != count) atomic_fetch_add_explicit(&precache_grown, 1, memory_order_relaxed);
+    return precache_orig(ar, offset, want);
+}
+
+static size_t import_fread(void *into, size_t size, size_t count, FILE *f) {
+    uint64_t start = now(), got = 0;
+    size_t n = x2a_fread(into, size, count, f, &got);
+    if (got) {
+        atomic_fetch_add_explicit(&direct_reads, 1, memory_order_relaxed);
+        atomic_fetch_add_explicit(&direct_bytes, got, memory_order_relaxed);
+    }
+    atomic_fetch_add_explicit(&read_ns, now() - start, memory_order_relaxed);
+    return n;
+}
+
+// ---------------------------------------------------------------- metal
+// When a shader pipeline fails to build, Feral's renderer ignores the error and draws anyway, which
+// crashes the driver. Skip those draws, and record what failed.
+#define V_ENCODER 0x3289870
+#define S_PIPELINE 0x32eb418
+#define S_LIBRARY 0x32eb510
+typedef uint64_t (*call_fn)(void *, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t, uint64_t);
+#define DRAWS 12
+static const uint16_t draw_slot[DRAWS] = {0x158, 0x160, 0x168, 0x170, 0x178, 0x180, 0x188, 0x190, 0x1c0, 0x1c8, 0x1d0, 0x1d8};
+static const uint32_t draw_code[DRAWS] = {0x18f5920, 0x18f5950, 0x18f5980, 0x18f59c0, 0x18f5a00, 0x18f5a40,
+                                          0x18f5a80, 0x18f5ab0, 0x18f5bc0, 0x18f5c00, 0x18f5c40, 0x18f5c80};
+static call_fn draw_orig[DRAWS], set_pipeline_orig, begin_orig;
+static struct { _Atomic(void *) encoder; _Atomic bool ready; } encoders[256];
+static _Atomic uint64_t skipped, pipelines, pipeline_ns, pipelines_failed, libraries, library_ns, libraries_failed;
+
+static _Atomic bool *ready(void *encoder) {
+    size_t i = ((uintptr_t)encoder >> 4) * 2654435761u % 256;
+    for (int step = 0; step < 256; step++, i = (i + 1) % 256) {
+        void *seen = atomic_load(&encoders[i].encoder);
+        if (!seen && atomic_compare_exchange_strong(&encoders[i].encoder, &seen, encoder)) return &encoders[i].ready;
+        if (seen == encoder) return &encoders[i].ready;
+    }
+    return NULL;
+}
+
+static uint64_t hook_begin(void *e, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t k) {
+    _Atomic bool *r = ready(e);
+    if (r) atomic_store(r, false);
+    return begin_orig(e, a, b, c, d, f, g, h, i, j, k);
+}
+
+static uint64_t hook_set_pipeline(void *e, uint64_t state, uint64_t b, uint64_t c, uint64_t d, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t k) {
+    _Atomic bool *r = ready(e);
+    if (r) atomic_store(r, state != 0);
+    return state ? set_pipeline_orig(e, state, b, c, d, f, g, h, i, j, k) : 0;
+}
+
+static uint64_t draw(int which, void *e, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t k) {
+    _Atomic bool *r = ready(e);
+    if (r && !atomic_load(r)) {
+        atomic_fetch_add_explicit(&skipped, 1, memory_order_relaxed);
+        return 0;
+    }
+    return draw_orig[which](e, a, b, c, d, f, g, h, i, j, k);
+}
+#define DRAW(n) \
+    static uint64_t draw##n(void *e, uint64_t a, uint64_t b, uint64_t c, uint64_t d, uint64_t f, uint64_t g, uint64_t h, uint64_t i, uint64_t j, uint64_t k) { \
+        return draw(n, e, a, b, c, d, f, g, h, i, j, k); \
+    }
+DRAW(0) DRAW(1) DRAW(2) DRAW(3) DRAW(4) DRAW(5) DRAW(6) DRAW(7) DRAW(8) DRAW(9) DRAW(10) DRAW(11)
+static const call_fn draw_hook[DRAWS] = {draw0, draw1, draw2, draw3, draw4, draw5, draw6, draw7, draw8, draw9, draw10, draw11};
+
+typedef void *id;
+typedef void *SEL;
+static SEL (*sel)(const char *);
+static void *msg;
+#define SEND(ret, ...) ((ret (*)(id, SEL, ##__VA_ARGS__))msg)
+
+static const char *text(id object) {
+    if (!object) return "(none)";
+    id s = SEND(id)(object, sel("description"));
+    const char *u = s ? SEND(const char *)(s, sel("UTF8String")) : NULL;
+    return u ? u : "(none)";
+}
+static const char *function_name(id descriptor, const char *which) {
+    id f = SEND(id)(descriptor, sel(which));
+    return f ? text(SEND(id)(f, sel("name"))) : "(missing)";
+}
+
+static void save_text(const char *kind, uint64_t number, const char *body) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/%s-%03llu.txt", dir, kind, (unsigned long long)number);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0) return;
+    write(fd, body, strlen(body));
+    close(fd);
+}
+
+static id new_pipeline(id self, SEL command, id descriptor, id *error) {
+    (void)command;
+    id local = NULL;
+    uint64_t start = now();
+    id state = SEND(id, id, id *)(self, sel("newRenderPipelineStateWithDescriptor:error:"), descriptor, &local);
+    atomic_fetch_add_explicit(&pipeline_ns, now() - start, memory_order_relaxed);
+    atomic_fetch_add_explicit(&pipelines, 1, memory_order_relaxed);
+    if (!state) {
+        uint64_t n = atomic_fetch_add(&pipelines_failed, 1);
+        if (n < 200) {
+            note("PIPELINE FAILED %llu vertex=%s fragment=%s: %.900s", (unsigned long long)n, function_name(descriptor, "vertexFunction"),
+                 function_name(descriptor, "fragmentFunction"), text(local));
+            save_text("pipeline", n, text(descriptor));
+        }
+    }
+    if (error) *error = local;
+    return state;
+}
+
+static id new_library(id self, SEL command, id source, id options, id *error) {
+    (void)command;
+    id local = NULL;
+    uint64_t start = now();
+    id library = SEND(id, id, id, id *)(self, sel("newLibraryWithSource:options:error:"), source, options, &local);
+    atomic_fetch_add_explicit(&library_ns, now() - start, memory_order_relaxed);
+    atomic_fetch_add_explicit(&libraries, 1, memory_order_relaxed);
+    if (!library) {
+        uint64_t n = atomic_fetch_add(&libraries_failed, 1);
+        if (n < 200) {
+            note("SHADER FAILED %llu: %.900s", (unsigned long long)n, text(local));
+            save_text("shader", n, text(source));
+            save_text("shader-error", n, text(local));
+        }
+    }
+    if (error) *error = local;
+    return library;
+}
+
+static bool start_metal(void) {
+    sel = (SEL (*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
+    msg = dlsym(RTLD_DEFAULT, "objc_msgSend");
+    id (*get_class)(const char *) = (id (*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
+    bool (*add)(id, SEL, void *, const char *) = (bool (*)(id, SEL, void *, const char *))dlsym(RTLD_DEFAULT, "class_addMethod");
+    if (!sel || !msg || !get_class || !add) return false;
+    id root = get_class("NSObject");
+    SEL *pipeline = AT(SEL *, S_PIPELINE), *library = AT(SEL *, S_LIBRARY);
+    SEL mine_pipeline = sel("x2a_newRenderPipelineStateWithDescriptor:error:"), mine_library = sel("x2a_newLibraryWithSource:options:error:");
+    if (*pipeline != sel("newRenderPipelineStateWithDescriptor:error:") || *library != sel("newLibraryWithSource:options:error:")) {
+        note("SKIP metal: unexpected selectors");
+        return false;
+    }
+    for (int i = 0; i < DRAWS; i++)
+        if (*AT(uintptr_t *, V_ENCODER + draw_slot[i]) != base + draw_code[i]) return false;
+    if (*AT(uintptr_t *, V_ENCODER + 0x38) != base + 0x18f5290 || *AT(uintptr_t *, V_ENCODER + 0x1f0) != base + 0x18f4ef0) return false;
+    if (!add(root, mine_pipeline, (void *)new_pipeline, "@@:@^@") || !add(root, mine_library, (void *)new_library, "@@:@@^@")) return false;
+    set_pipeline_orig = AT(call_fn, 0x18f5290);
+    begin_orig = AT(call_fn, 0x18f4ef0);
+    for (int i = 0; i < DRAWS; i++) {
+        draw_orig[i] = AT(call_fn, draw_code[i]);
+        swap(V_ENCODER + draw_slot[i], draw_code[i], (void *)draw_hook[i]);
+    }
+    swap(V_ENCODER + 0x38, 0x18f5290, (void *)hook_set_pipeline);
+    swap(V_ENCODER + 0x1f0, 0x18f4ef0, (void *)hook_begin);
+    *pipeline = mine_pipeline;
+    *library = mine_library;
+    return true;
+}
+
+// ---------------------------------------------------------------- setup
+static const struct mach_header_64 *game_image(void) {
+    static const uint8_t uuid[16] = {0xEA, 0xBD, 0xC9, 0x45, 0x92, 0x6F, 0x3F, 0xB5, 0x9F, 0x13, 0x62, 0x6D, 0xB8, 0xFB, 0x4E, 0xB1};
+    const struct mach_header_64 *h = (const struct mach_header_64 *)_dyld_get_image_header(0);
+    if (!h || h->magic != MH_MAGIC_64 || h->cputype != CPU_TYPE_X86_64 || h->filetype != MH_EXECUTE) return NULL;
+    const uint8_t *c = (const uint8_t *)(h + 1);
+    for (uint32_t i = 0; i < h->ncmds; i++) {
+        const struct load_command *lc = (const struct load_command *)c;
+        if (lc->cmd == LC_UUID) return memcmp(((const struct uuid_command *)lc)->uuid, uuid, 16) ? NULL : h;
+        c += lc->cmdsize;
+    }
+    return NULL;
+}
+
+// Points one of the game's own lazy imports at a replacement. Other libraries are unaffected.
+static bool rebind(const struct mach_header_64 *h, const char *name, void *replacement) {
+    const struct section_64 *lazy = NULL;
+    const struct symtab_command *sym = NULL;
+    const struct dysymtab_command *dy = NULL;
+    uintptr_t linkedit = 0;
+    const uint8_t *c = (const uint8_t *)(h + 1);
+    for (uint32_t i = 0; i < h->ncmds; i++) {
+        const struct load_command *lc = (const struct load_command *)c;
+        if (lc->cmd == LC_SYMTAB) sym = (const struct symtab_command *)lc;
+        if (lc->cmd == LC_DYSYMTAB) dy = (const struct dysymtab_command *)lc;
+        if (lc->cmd == LC_SEGMENT_64) {
+            const struct segment_command_64 *s = (const struct segment_command_64 *)lc;
+            if (!strcmp(s->segname, "__LINKEDIT")) linkedit = base + (s->vmaddr - 0x100000000) - s->fileoff;
+            const struct section_64 *x = (const struct section_64 *)(s + 1);
+            for (uint32_t k = 0; k < s->nsects; k++)
+                if (!strncmp(x[k].sectname, "__la_symbol_ptr", 16)) lazy = &x[k];
+        }
+        c += lc->cmdsize;
+    }
+    if (!lazy || !sym || !dy || !linkedit) return false;
+    const uint32_t *indirect = (const uint32_t *)(linkedit + dy->indirectsymoff);
+    const struct nlist_64 *symbols = (const struct nlist_64 *)(linkedit + sym->symoff);
+    const char *strings = (const char *)(linkedit + sym->stroff);
+    void **entries = AT(void **, lazy->addr - 0x100000000);
+    for (uint64_t i = 0; i < lazy->size / 8; i++) {
+        uint32_t k = indirect[lazy->reserved1 + i];
+        if (k & (INDIRECT_SYMBOL_LOCAL | INDIRECT_SYMBOL_ABS)) continue;
+        if (!strcmp(strings + symbols[k].n_un.n_strx, name)) {
+            entries[i] = replacement;
+            return true;
+        }
+    }
+    return false;
+}
+
+static void counters(void) {
+#define L(x) ((unsigned long long)atomic_load(&x))
+    note("alloc malloc=%llu realloc=%llu foreign=%llu | find walks=%llu hits=%llu other=%llu s=%.2f | loc missing=%llu avoided=%llu | "
+         "read grown=%llu direct=%llu MB=%llu s=%.2f | metal pipelines=%llu s=%.2f failed=%llu shaders=%llu s=%.2f failed=%llu skipped=%llu",
+         L(n_malloc), L(n_realloc), L(n_foreign), L(find_walks), L(find_hits), L(find_other), (double)L(find_ns) / 1e9,
+         L(loc_misses), L(loc_hits), L(precache_grown), L(direct_reads), L(direct_bytes) >> 20, (double)L(read_ns) / 1e9,
+         L(pipelines), (double)L(pipeline_ns) / 1e9, L(pipelines_failed), L(libraries), (double)L(library_ns) / 1e9, L(libraries_failed), L(skipped));
+}
+
+static void *watch(void *unused) {
+    (void)unused;
+    const volatile int *running = AT(const volatile int *, 0x35d5ad0);
+    bool started = false;
+    for (int tick = 1;; tick++) {
+        usleep(20000);
+        if (!started && *running) {
+            started = true;
+            note("ENGINE READY (startup finished, first menu frame next)");
+            counters();
+        }
+        if (tick % 250 == 0) counters();
+    }
+    return NULL;
+}
+
+__attribute__((constructor)) static void start(void) {
+    const char *parts = getenv("X2A"), *folder = getenv("X2A_DIR");
+    const struct mach_header_64 *h = parts ? game_image() : NULL;
+    if (!h) return;
+    t0 = now();
+    base = (uintptr_t)h;
+    if (folder) {
+        char path[1100];
+        snprintf(dir, sizeof dir, "%s", folder);
+        snprintf(path, sizeof path, "%s/accel.log", dir);
+        log_fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    }
+    note("parts requested: %s", parts);
+    if (strstr(parts, "alloc")) {
+        if (*AT(uintptr_t *, V_MALLOC) == base + 0x539ef0 && *AT(uintptr_t *, V_REALLOC) == base + 0x539f10 &&
+            *AT(uintptr_t *, V_FREE) == base + 0x539f60 && !*AT(void **, 0x35cda48) &&
+            rebind(h, "_free", (void *)import_free) && rebind(h, "_realloc", (void *)import_realloc) &&
+            rebind(h, "_malloc_size", (void *)import_malloc_size)) {
+            mi_option_set(mi_option_purge_delay, 1000);
+            free_orig = AT(engine_free_fn, 0x539f60);
+            swap(V_MALLOC, 0x539ef0, (void *)hook_malloc);
+            swap(V_REALLOC, 0x539f10, (void *)hook_realloc);
+            swap(V_FREE, 0x539f60, (void *)hook_free);
+            note("alloc on");
+        } else note("SKIP alloc: unexpected state");
+    }
+    if (strstr(parts, "find")) {
+        findfiles_orig = AT(findfiles_fn, 0x646910);
+        if (swap(V_FINDFILES, 0x646910, (void *)hook_findfiles)) note("find on");
+    }
+    if (strstr(parts, "loc")) {
+        filesize_orig = AT(filesize_fn, 0x644f00);
+        if (swap(V_FILESIZE, 0x644f00, (void *)hook_filesize)) note("loc on");
+    }
+    if (strstr(parts, "read")) {
+        precache_orig = AT(precache_fn, 0x11eb4d0);
+        if (swap(V_PRECACHE, 0x11eb4d0, (void *)hook_precache) && rebind(h, "_fread", (void *)import_fread)) note("read on");
+    }
+    if (strstr(parts, "metal")) note(start_metal() ? "metal on" : "SKIP metal");
+    pthread_t t;
+    if (!pthread_create(&t, NULL, watch, NULL)) pthread_detach(t);
+}

@@ -6,6 +6,8 @@ The installed game, its saves and the older profiles are read-only to the launch
 
   pref_trial.py VARIANT              clone, verify and launch
   pref_trial.py VARIANT --preflight  clone and verify only
+  pref_trial.py VARIANT --accel PARTS --name NAME
+                                     also insert accel.dylib with those parts (see accel/accel.c)
   pref_trial.py --capture            attach a 30 second Instruments trace to the running trial
   pref_trial.py --report             table of all finished runs
 """
@@ -30,6 +32,8 @@ SRC = OLD / 'StringScanControl'
 RENDER = ROOT.parent / 'IntelRenderLaunch-20261227'
 EXPECTED = '660f902509cb9ea8b2fe14b3b843ac8b46b59836828a139747016ea6d0b8a769'
 MODHASH = '73a1a881987978c2d36fd3a3fc25ab8dabde52a91f17f60e86e05858074eaefe'
+ACCEL = ROOT / 'accel'
+ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'metal', 'watch')  # watch only records timings
 PARTS = ('Home', 'XCOM 2 WotC.app', 'XCOM2Data')
 MARKERS = {
     'saves_checked_s': re.compile(r'\[(\d+\.\d+)\].*OnlineEventMgr waited'),
@@ -54,7 +58,46 @@ def next_run(variant):
     return TRIAL / f'{variant}-{max(taken, default=0) + 1:02d}'
 
 
-def stage(variant):
+def add_accelerator(dest):
+    """Copy the add-on into the run and sign it there. The build receipt pins the exact bytes."""
+    receipt = json.loads((ACCEL / 'receipt.json').read_text())
+    folder = dest / 'Accel'
+    folder.mkdir(mode=0o700)
+    for name, want in receipt.items():
+        if sha(ACCEL / name) != want:
+            raise SystemExit(f'{name} does not match its build receipt.')
+        shutil.copyfile(ACCEL / name, folder / name)
+        (folder / name).chmod(0o700)
+        subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(folder / name)], check=True)
+    return folder
+
+
+def accelerator_log(dest):
+    path = dest / 'Accel/accel.log'
+    lines = path.read_text(errors='replace').splitlines() if path.is_file() else []
+    out = {'accel_last': next((x for x in reversed(lines) if '] alloc malloc=' in x), None),
+           'accel_skipped_parts': [x for x in lines if '] SKIP' in x]}
+    for line in lines:
+        match = re.match(r'\[\s*(\d+\.\d+)\] ENGINE READY', line)
+        if match:
+            out['engine_ready_s'] = float(match.group(1))
+    return out
+
+
+def save_crash_report(dest, since):
+    """macOS writes the report a few seconds after a crash. Keep a copy with the run."""
+    folder = Path('/Users/veland/Library/Logs/DiagnosticReports')
+    for _ in range(15):
+        found = [p for p in folder.glob('XCOM 2 WotC*.ips') if p.stat().st_mtime >= since]
+        if found:
+            newest = max(found, key=lambda p: p.stat().st_mtime)
+            shutil.copyfile(newest, dest / 'crash.ips')
+            return True
+        time.sleep(2)
+    return False
+
+
+def stage(variant, name):
     disk_floor()
     for path, want in ((EXE, EXPECTED), (INI, INI_HASH), (PREF, PREF_SHA), (MODS, MODHASH), (SAVE, SAVE_HASH)):
         if sha(SRC / path) != want:
@@ -62,7 +105,7 @@ def stage(variant):
     verified = json.loads((RENDER / 'Trials/rollback-receipt.json').read_text())['manifest']
     if without_finder(inventory(SRC)) != without_finder(verified):
         raise SystemExit('Control profile differs from the snapshot of the last good run.')
-    dest = next_run(variant)
+    dest = next_run(name)
     dest.mkdir(mode=0o700)
     (dest / 'Tmp').mkdir(mode=0o700)
     for part in PARTS:
@@ -108,7 +151,7 @@ def pipelines(dest):
         con.close()
 
 
-def launch(dest, variant, hud, preflight):
+def launch(dest, variant, hud, preflight, accel=()):
     # Imported here because the module reads macOS-only receipts at import time.
     from run_trial import ORIGINAL, ORIGINAL_SAVE, PREFLIGHT, R
     originals = lambda: sha(ORIGINAL) == R['source_game_sha256'] and sha(ORIGINAL_SAVE) == SAVE_HASH
@@ -120,22 +163,31 @@ def launch(dest, variant, hud, preflight):
         env['MTL_HUD_ENABLED'] = '1'
     box = ['/usr/bin/sandbox-exec', '-f', str(dest / 'sandbox.sb')]
     subprocess.run(box + ['/usr/bin/python3', '-B', '-c', PREFLIGHT, str(TRIAL / 'IsolationCanary')], env=env, check=True)
+    command = [str(dest / EXE)]
+    if accel:
+        folder = add_accelerator(dest)
+        subprocess.run(box + [str(folder / 'accel-test')], env=env, check=True, timeout=300)
+        # env is needed because macOS strips DYLD_ variables when it starts sandbox-exec itself.
+        command = ['/usr/bin/env', f'DYLD_INSERT_LIBRARIES={folder / "accel.dylib"}', f'X2A={",".join(accel)}',
+                   f'X2A_DIR={folder}'] + command
     if preflight:
         print('Preflight passed. The game was not started.')
         return
     check_quiescent()
     started = time.strftime('%Y-%m-%d %H:%M:%S')
     print('LAUNCH', started, flush=True)
-    clock = time.monotonic()
+    clock, wall = time.monotonic(), time.time()
     with (dest / 'game.log').open('xb') as log:
-        proc = subprocess.Popen(box + [str(dest / EXE)], env=env, cwd=str(dest), stdout=log, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(box + command, env=env, cwd=str(dest), stdout=log, stderr=subprocess.STDOUT)
         (dest / 'running.json').write_text(json.dumps({'pid': proc.pid}))
         status = proc.wait()
     prefs = (dest / PREF).read_bytes()
     result = {
-        'run': dest.name, 'variant': variant, 'hud': hud, 'started': started, 'exit': status,
+        'run': dest.name, 'variant': variant, 'accel': list(accel), 'hud': hud, 'started': started, 'exit': status,
         'seconds': round(time.monotonic() - clock, 1), **engine_markers(dest), 'pipelines': pipelines(dest),
         'preferences_after': {name: values(prefs, path).get(name) for path, name, _, _ in VARIANTS[variant]},
+        **(accelerator_log(dest) if accel else {}),
+        'crash_report': status != 0 and save_crash_report(dest, wall),
         'originals_unchanged': originals(), 'save_unchanged': sha(dest / SAVE) == SAVE_HASH,
     }
     (dest / 'result.json').write_text(json.dumps(result, indent=2))
@@ -166,7 +218,7 @@ def capture():
 
 
 def report():
-    columns = ('run', 'exit', 'first_log_s', 'saves_checked_s', 'tactical_map_s', 'loading_movie_s')
+    columns = ('run', 'exit', 'first_log_s', 'saves_checked_s', 'engine_ready_s', 'tactical_map_s', 'loading_movie_s')
     print(' | '.join(columns))
     for path in sorted(TRIAL.glob('*/result.json')):
         row = json.loads(path.read_text())
@@ -178,6 +230,8 @@ def main():
     p.add_argument('variant', nargs='?', choices=sorted(VARIANTS))
     p.add_argument('--preflight', action='store_true')
     p.add_argument('--hud', action='store_true', help="show Apple's Metal performance HUD")
+    p.add_argument('--accel', default='', help='comma-separated: ' + ', '.join(ACCEL_PARTS))
+    p.add_argument('--name', help='run folder name, defaults to the variant')
     p.add_argument('--capture', action='store_true')
     p.add_argument('--report', action='store_true')
     a = p.parse_args()
@@ -187,12 +241,18 @@ def main():
         return capture()
     if not a.variant:
         p.error('choose a variant')
+    accel = [x for x in a.accel.split(',') if x]
+    if not set(accel) <= set(ACCEL_PARTS):
+        p.error('unknown accelerator part')
+    name = a.name or a.variant
+    if not re.fullmatch(r'[a-z][a-z-]*', name):
+        p.error('run names use lowercase letters and dashes')
     check_quiescent()
     with (OLD / 'benchmark.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        print(f'Preparing a fresh isolated copy for "{a.variant}". Please wait for LAUNCH.', flush=True)
-        dest = stage(a.variant)
-        launch(dest, a.variant, a.hud, a.preflight)
+        print(f'Preparing a fresh isolated copy for "{name}". Please wait for LAUNCH.', flush=True)
+        dest = stage(a.variant, name)
+        launch(dest, a.variant, a.hud, a.preflight, accel)
 
 
 if __name__ == '__main__':

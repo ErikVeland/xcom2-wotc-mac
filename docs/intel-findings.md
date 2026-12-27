@@ -40,3 +40,17 @@ Speeding up the game thread will therefore not raise the frame rate in these sce
 | `single-thread-gl` | `UseMTGL` = 0 | Are the OpenGL sync points costing more than threading gains? |
 
 After a normal exit each run writes `result.json` with engine load markers and pipeline counts. `mtl.*` rows confirm that Metal ran. The Metal run shows Apple's performance HUD; OpenGL runs cannot, so compare frame rates with the Instruments capture.
+
+## Load-time accelerator (27 December 2026, built, not yet run in the game)
+
+The first Metal run (`metal-01`) reached the menu and Erik reported a sustained 70 fps. It crashed while loading the Turn 2 save, after the map had loaded. The render thread was in `drawPrimitives:…baseInstance:`. The renderer ignores the error from `newRenderPipelineStateWithDescriptor:error:`, so a missing pipeline is the likely cause. The add-on records the real error.
+
+`intel/accel/` is an inserted library that swaps function-pointer entries and edits no code. Shares below are of 2,521 `WinMain` samples from five runs at 8, 25, 45, 65 and 85 seconds. They overlap and are not elapsed time.
+
+| Part | What the traces show | What it does |
+| --- | --- | --- |
+| `find` | 21% in FindFiles (`0x646910`), nearly all from recursive folder walks | Walks each mod folder once, then answers from memory |
+| `loc` | 12% in FileSize (`0x644f00`), nearly all probing localisation files that do not exist | Remembers the misses |
+| `alloc` | 14% in `posix_memalign` alone, plus frees. The engine forces 32-byte alignment (`0x539ef0`), which the earlier allocator patch did not cover | Uses mimalloc for the engine's allocator |
+| `read` | At 125 seconds, 31% waiting in the archive reader (`0x11eb7a0`), while the file thread fills 32 KB requests in 4 KB reads | Asks for 256 KB and reads it directly |
+| `metal` | The crash above | Skips draws that have no pipeline and logs the failed shader |
