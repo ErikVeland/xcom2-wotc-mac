@@ -679,3 +679,77 @@ Reproduce using inspect_world_map.py with actual cooked package root,
 private decoder, separately compiled ARM64/Rosetta world-map probes and
 isolated generated XComEngine.ini. qualify_constructor_defaults.py
 also qualifies the expanded installed world native call-chain evidence.
+
+### Actual actor/class/archetype links and builder brush construction dependency
+
+The new native graph linker starts from both verified real map actor rosters
+and the pinned actual Core/Engine/XComGame class packages. All 445 live
+serialized actor references resolve to actual unique class declarations:
+20 distinct class imports in XComShell, 19 in XPACK_Shell_Intro.
+Mixed positive package roots are accepted only when anchored by an actual
+top-level Core.Package export. Every class inheritance walk reaches
+Engine.Actor and Core.Object. The exact class-default export is verified
+for each actor type. Actor archetype references comprise 25 explicit
+positive local archetype links on each map (12 and 11 different archetype
+exports respectively); all chains retain the same actual class token and
+are bounded/cycle checked. The remaining 187 and 208 actors have no
+explicit serialized archetype; the actual ULinkerLoad::CreateExport
+zero/nonzero dependency branch and UClass::GetDefaultObject fallback
+calls are independently witnessed, not guessed live default contents.
+
+All actual actor export payloads have a 26-byte state-frame prefix whose
+first two object references equal the exact actor class reference. The
+remaining prefix stays opaque. Complete tagged-property envelopes terminate
+exactly at their export extent. Each tag has a real declared inherited
+field with matching type and in-range static-array index. The narrow
+ComponentProperty/ObjectProperty serialized-tag equivalence is backed
+by actual native UComponentProperty RTTI parent UObjectProperty and
+the same SerializeItem vtable entry at slot 92. Replicated ObjectProperty
+declarations carry the native 2-byte replication tail when flags 0x20
+are set, independently witnessed by UProperty::Serialize.
+
+Exact observed graph counts:
+
+- XComShell: 212 actors, 1494 tags, 440 component tags, 460 local object
+  links, 20 cross-owner links, one external reference and one null.
+  210 verified vector locations and 177 Rotator encodings.
+- XPACK_Shell_Intro: 233 actors, 1884 tags, 506 component tags, 538 local
+  object links, 32 cross-owner links, one external reference and one null.
+  232 verified vector locations and 186 Rotator encodings.
+
+For 993 local object links, actual target class ancestry satisfies the
+declared property type. The remaining five Brush model links have exact
+Engine.Model import and property-class identity but native-only class
+registration (no serialized class CDO); they are explicitly labelled
+native-only, never represented as initialized UModel objects. Each map's
+single negative direct reference is the weather/light material
+m_kDirectionalLightMI (M_Raindrop_A); it remains an unresolved external
+import. Array/nested structs retain bounded opaque contents except
+validated Vector/Rotator encodings; the full renderable component/mesh
+resource graph has not yet been constructed.
+
+The next real world initialization dependency is now precisely bounded:
+UWorld::SpawnBrush uses the exported ABrush class identity and calls the
+actual UWorld::SpawnActor with zero location/rotation; world Init subsequently
+constructs UModel and sorts actors. Actual Engine.Brush class 5599 and
+CDO 5600 resolve the same owned BrushComponent0 export 5601 via both
+BrushComponent and CollisionComponent properties and the one-element
+Components array; its actual class 5582 and CDO 5583 are verified.
+Actual BroadcastHandler class 8077/CDO 8078 has its observed TickGroup
+tag. None are fabricated as runtime objects. Native scene allocation,
+primitive octree, native-only UModel serialization and construction,
+component/mesh resource linking and instancing, and actual preload remain
+the next executable gate before an actual world can own spawned actors.
+
+The binary verifier now checks 46 exact dyld trie symbols and 37
+instruction ranges, including ULinkerLoad::CreateExport/IndexToObject/
+Preload, native property serializers, actual ABrush/UModel registrations
+and SpawnBrush native call. ARM64/Rosetta graph probes match independent
+Python rows exactly, including actual class/default links, archetype
+depths, object reference identities, tag counts and negative corrupted
+transient actor class probes. Qualification hashes:
+XComShell 143794daed344677834a7bf87d5a693d12ae70917473ba35079c8a6ea26b8389;
+XPACK_Shell_Intro daec8b875d36beceb073337a5310ba39d6899c1667e1ec5ecabba59ead2684db.
+Reproduce with inspect_world_graph.py against installed cooked package
+root, private decoder, architecture-specific probe and pinned executable.
+No game launch, original edits, live actors or actual menu claim.
