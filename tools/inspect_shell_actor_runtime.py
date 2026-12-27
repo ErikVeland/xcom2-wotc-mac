@@ -251,6 +251,73 @@ with binary.open("rb") as source, mmap.mmap(source.fileno(),0,access=mmap.ACCESS
  shared=len(set(x[0] for x in trows)&set(x[0] for x in rows))
  on=method(tracker,None,"OnInit");assert on and len(code(on))==478
  wanted.insert(6,f"J 15 {tracker[1]} {len(td)} 21 {shared} {on[1]} {len(code(on))} {fingerprint}")
+# Independent actual source date CDO/config and group-name records. No
+# profile read: original Engine getter reads the not-yet-assigned field.
+date=child((2,0),"X2StrategyGameRulesetDataStructures","Class");_,dd=overlay(date)
+cdates={k:struct.unpack("<i",dd[k][1])[0] for k in ("START_YEAR","START_MONTH","START_DAY")}
+import re
+cf=re.findall(r"(?ms)^\[XComGame\.X2StrategyGameRulesetDataStructures\]\r?$.*?(?=^\[|\Z)",(cfgroot/"config/defaultgamedata.ini").read_text(encoding="utf-8-sig"));assert len(cf)==1
+assert all(re.findall(r"(?m)^"+k+r"=(\d+)\r?$",cf[0])==[str(v)] for k,v in cdates.items())
+assert "XComProfileSettings" not in ef
+oncode=code(on);groups=[]
+for i in range(len(oncode)-8):
+ if oncode[i]==0x21:
+  ix,num=struct.unpack_from("<ii",oncode,i+1)
+  if num==0 and 0<=ix<len(sources[2].names):groups.append(symbol((sources[2].names[ix],0)))
+assert len(groups)==7
+assert len(code(method(date,None,"SetTime")))==201
+year=cdates["START_YEAR"];month=cdates["START_MONTH"];day=cdates["START_DAY"]
+wanted.insert(7,"K "+" ".join(f"{year}:{m}:{d}:0" for m,d in ((month,day),(6,1),(7,15),(7,31)))+" "+" ".join(groups)+" 1 1")
+card=child((2,0),"X2CardManager","Class");cd,cdfields=overlay(card);assert not cdfields
+wanted.insert(8,f"C 16 {card[1]} {cd} {len(cdfields)}")
+# Independent original seek-free spawn asset oracle with exact source
+# nested archetype ownership and complete serialized fingerprints.
+from inspect_world_map import expected as map_expected
+map_expected["xcomspawnmanager_sf"]=("d5f90c2585c85dd446181a3dcf28b543d7598257ac3c1a984f0dd396d256c9fa","29ae6920f5c2c56e9a83c4b6555f01d1b6c94b773ab8f91ec8b7426210749d9c")
+aim=Map(root/"xcomspawnmanager_sf.upk",decoder)
+assert aim.obj(7)=="XComSpawnManager.SpawnManager" and aim.class_name(7)=="XComGame.XComAISpawnManager"
+ac=child((2,0),"XComAISpawnManager","Class");acd,af=overlay(ac)
+def atags(names,raw,p):
+ vals={}
+ while True:
+  n,j=struct.unpack_from("<ii",raw,p);p+=8;assert j==0;name=symbol((names[n],j))
+  if name=="None":return vals,p
+  n,j,size,index=struct.unpack_from("<4i",raw,p);p+=16;assert j==0 and index==0;kind=symbol((names[n],j))
+  if kind in ("StructProperty","ByteProperty"):p+=8
+  if kind=="BoolProperty":size=1
+  assert name not in vals and p+size<=len(raw)
+  vals[name]=(kind,raw[p:p+size]);p+=size
+araw=aim.read(*aim.extents[7]);at,end=atags(aim.names,araw,4);assert end==len(araw)
+count=struct.unpack_from("<I",at["LeaderLevelBumps"][1])[0]
+h=14695981039346656037;curveRows=[]
+for i,field in enumerate(("AlertLevelToPodPointValueModifierCurve","ForceLevelToIdealPodPointValueCurve","NormalizedDistanceToPatrolWeightingCurve")):
+ r=i+1;b=aim.read(*aim.extents[r]);assert aim.class_name(r)=="Engine.DistributionFloatConstantCurve" and aim.ex[r][0]==7
+ for v in b:h=((h^v)*1099511628211)&0xffffffffffffffff
+ cf,end=atags(aim.names,b,8);assert end==len(b)
+ name=symbol(aim.ex[r][1]);src=sources[2];ids=src.children[(acd,ansi(name))];assert len(ids)==1;srcid=ids[0]
+ if not cf:
+  raw=src.payload(srcid);cf,end=atags(src.names,raw,16);assert end==len(raw);names=src.names
+ else:names=aim.names
+ top,end=atags(names,cf["ConstantCurve"][1],0);assert end==len(cf["ConstantCurve"][1]);np=struct.unpack_from("<I",top["Points"][1])[0]
+ dist,end=atags(aim.names,at[field][1],0);assert end==len(at[field][1]) and struct.unpack("<i",dist["Distribution"][1])[0]==r
+ nl=struct.unpack_from("<I",dist["LookupTable"][1])[0] if "LookupTable" in dist else 0
+ curveRows.append(f"{r}:{srcid}:{np}:{nl}")
+for v in araw:h=((h^v)*1099511628211)&0xffffffffffffffff
+wanted.insert(9,f"I 18 17 7 {ac[1]} {acd} {len(at)} {count} {h} "+" ".join(curveRows))
+wanted.insert(10,f"H 22 {cm[1]} {overlay(cm)[0]} {len(overlay(cm)[1])} 2 0")
+# Independently compare exact first event and two tiny metadata-only
+# bank objects; native implicit AutoLoad comes from actual AkBank CDO.
+map_expected["soundbinks_x2001_intro_sf"]=("bf293def50a3e054d978103b112e3fbcbc45f9bf9f2ff8ccce74d3a48a4bf05c","c84be2a502cac817261d9ddfccaee4ba0d6207f650ca196fcd8b68c4ca3ded23")
+evm=Map(root/"soundbinks_x2001_intro_sf.upk",decoder)
+assert evm.obj(3)=="SoundBinks_X2001_Intro.X2_001_Intro" and evm.class_name(3)=="Engine.AkEvent" and evm.extents[3][1]==68
+rv=evm.read(*evm.extents[3]);tv,atend=atags(evm.names,rv,4);assert atend==len(rv) and set(tv)=={"RequiredBank","RequiredBankAlt"}
+banks=[]
+for key in ("RequiredBank","RequiredBankAlt"):
+ r=struct.unpack("<i",tv[key][1])[0];assert evm.class_name(r)=="Engine.AkBank" and evm.ex[r][0]==evm.ex[3][0] and evm.extents[r][1]==12
+ rv=evm.read(*evm.extents[r]);t,atend=atags(evm.names,rv,4);assert not t and atend==len(rv)
+ banks.append(f"{r}:{symbol(evm.ex[r][1])}")
+_,bankd=overlay(child((1,0),"AkBank","Class"));assert bankd["AutoLoad"]==("BoolProperty",b"\x01")
+wanted.insert(11,f"B 11 0 9 9 {evm.ex[3][0]} 3 "+" ".join(banks)+" 1 0")
 from qualify_chunk_map import oracle
 ready=0;refused=collections.Counter();ambiguity=0;pos=4;shared=0
 def outer_metadata(path):
@@ -316,8 +383,9 @@ try:
   if not line:raise ValueError(pr.stderr.read().decode())
   if line.startswith("D "):
    i,flag,lo,po,u,c=map(int,line.split()[1:])
-   if i==3:
-    assert flag==8 and (lo,po,u,c) in mapped.rows;raw=pr.stdout.read(c);mapped.f.seek(po);assert raw==mapped.f.read(c);out=mapped.read(lo,u)
+   if i in (3,4,5):
+    source=mapped if i==3 else aim if i==4 else evm
+    assert flag==8 and (lo,po,u,c) in source.rows;raw=pr.stdout.read(c);source.f.seek(po);assert raw==source.f.read(c);out=source.read(lo,u)
    else:
     source=sources[i];j=lo//source.bs;assert flag==65536 and lo==j*source.bs and po==source.offsets[j] and (c,u)==source.rows[j]
     raw=pr.stdout.read(c);source.f.seek(po);assert raw==source.f.read(c);out=source.block(j)
@@ -326,11 +394,11 @@ try:
   if line.startswith("Q "):
    assert not qseen;qseen=True
    tick,requests,seed,rand=map(int,line.split()[1:]);assert requests==1 and seed==tick&0xffffffff and rand==(((seed*214013+2531011)&0xffffffff)>>16)&0x7fff
-  if line.startswith(("E ","N ","L ","T ","M ","Y ","J ","W ","A ","O ","G ","S ","X ")):seen.append(line)
+  if line.startswith(("E ","N ","L ","T ","M ","Y ","J ","K ","C ","I ","H ","B ","W ","A ","O ","G ","S ","X ")):seen.append(line)
   if line=="P":break
  pr.stdin.close();assert pr.wait(timeout=10)==0;assert qseen and seen==wanted,(seen,wanted)
  print("PASS source registry, actual environment actor and pending GRI callback/rollback")
 finally:
  if pr.poll() is None:pr.kill();pr.wait()
  for source in sources:source.f.close()
- mapped.f.close()
+ mapped.f.close();aim.f.close();evm.f.close()

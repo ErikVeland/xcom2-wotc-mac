@@ -316,6 +316,35 @@ expected.update({"__ZN6AActor29SetCollisionFromCollisionTypeEj":0x100ecfe30,
 "__ZN7UObject19execNotEqual_IntIntER6FFramePv":0x100b5c220})
 expected.update({"__ZN21UX2AchievementTracker18PrivateStaticClassE":0x1035f2ab0,"__ZN21UX2AchievementTracker4InitEv":0x1008e9030,"__ZTV21UX2AchievementTracker":0x103109698,"_XCOMGAME_OnInit":0x1035f1830,"__ZN7UObject12ProcessEventEP9UFunctionPvS2_":0x100b7b180})
 ranges.update({"8e9030:8eb7b4":"fe18f8702c6908878a4b133f9556a5d0ebbbcbed941517c16a8b55a49353fa60"})
+expected.update({"__ZN11UXComEngine18GetProfileSettingsEv":0x100d4de00,"__ZN7UEngine22execGetProfileSettingsER6FFramePv":0x10054c870,
+"__ZN7UObject25execNotEqual_ObjectObjectER6FFramePv":0x100b4eb00,"__ZN7UObject19execMultiply_IntIntER6FFramePv":0x100b5cf60,
+"__ZN7UObject14execAdd_IntIntER6FFramePv":0x100b5cc30,"__ZN7UObject18execGreater_IntIntER6FFramePv":0x100b5c670,"__ZN7UObject14execIntToFloatER6FFramePv":0x100b75aa0})
+ranges.update({"d4de00:d4de0d":"8331f7678008050e86dd550465aa126dc2734e3c802d3485766b541e1e35323c",
+"54c870:54c8ed":"2b40f05d87363e91b56855fff3966ba1b0cf87829c6634c0d34d11d02a1749c1",
+"b4eb00:b4ebf8":"4951bf834c912d26b557aceb0ae623317c98676dd74e8975e6224c1784ced547",
+"b5cf60:b5d04d":"9928f27985b105146c570c3d36dc9586f8fa07b511a41187d8649f2f8a5e7ca7",
+"b5cc30:b5cd1c":"7c579744327d6c734acc753ed64506552c93aceec4c3c6714f9b2ba823764433",
+"b5c670:b5c761":"1dc9be3d0756796c4aa3ea92b48e03b54cea273621fd7f02d5fb70799fa25ac1",
+"b75aa0:b75af9":"39a7df13e8c57e8900b6b6ee2de2a8fb87ccce8939fae61e997d66850d210946",
+"d462f0:d46393":"6085d2e8ec55d7396c966946558a3b5f258e8eb701bd9665045c7fa9fb77083d"})
+expected.update({"__ZN14UX2CardManager18PrivateStaticClassE":0x1035f2350,"__ZN19UXComAISpawnManager18PrivateStaticClassE":0x103614ad0,
+"__ZN15FConfigCacheIni6GetStrEPKDsS1_S1_":0x10063d9e0,"__ZN7UObject16StaticLoadObjectEP6UClassPS_PKDsS4_jP11UPackageMapj":0x100134ec0,
+"__ZN15FConfigCacheIni25Parse1ToNSectionOfStringsEPKDsS1_S1_R4TMapI7FString6TArrayIS3_17FDefaultAllocatorE20FDefaultSetAllocatorES1_":0x100639e80,
+"__ZTV15FConfigCacheIni":0x1030c26b0,"__Z16XComContentPreGCv":0x100d104f0,"__Z17XComContentPostGCv":0x100d105a0,
+"__Z22GRegisterPreGCCallbackPFvvEi":0x1011a9310,"__Z23GRegisterPostGCCallbackPFvvEi":0x1011a9340,
+"__ZN7UAkBank8PostLoadEv":0x101148e30,"__ZN7UAkBank4LoadEv":0x101148e60,"__ZN8UAkEvent8PostLoadEv":0x101149770,
+"__ZN14UAkAudioDevice3GetEv":0x101207b20,"__ZN14UAkAudioDevice8LoadBankEPKDsiRj":0x10120ca60,
+"__ZN7UObject8PostLoadEv":0x100128770,"__ZN7UObject9AddToRootEv":0x10011c510})
+ranges.update({"d46316:d46393":"00b7df4270a77f28988821e6d624995c38840c811aedff84b1718ff7e504db5f",
+"d46393:d4657e":"11a05a95c5a921d8c70779c5561cbfd51602f5ba35692920326b2cf885d25a8c",
+"d45d30:d46316":"ec4765e0a543972301962f879e3962412790effc9b8fe5241903598b3e53d341",
+"d105b0:d107e1":"90a224ceb69414e07df4449f642a1a0a991393290dd12c4c7a240f8723a8b5e9",
+"11a9310:11a9324":"1eb9b8de9bf404f0da5ebeac5792be6fc73473a4db7b2f6ec29c6c5ddf36d34b",
+"11a9340:11a9354":"9c29bc5d162d44d035a2c51910b7abd9470a94353fef4983b14a7a8f20f9ca02",
+"1148e30:1148f3b":"0171b2ee8c4d680be1646607bdfbb7dc9e55e8b79b0fe32147a6ecbec7f3a803",
+"1149770:1149a31":"318e37d01ee0df6d41f756e2ccb1a0cd2790f88b5667c7ab3c58a74b27531d35",
+"d104f0:d105a6":"80908750b734ba1f8c32517bb62ebe6d26feb1d51117a3a938c3aee7146a04bd",
+"639e80:63a430":"808ab57a401a649f47f72a61d299a227405c9aa14244784a9577a7911e1f115d"})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -504,4 +533,13 @@ with open(binary,"rb") as f:
  assert struct.unpack_from("<Q",m,0x3109698+16+0x248)[0]==expected["__ZN7UObject12ProcessEventEP9UFunctionPvS2_"]
  assert call(0xd462f0)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
  assert bytes(m[0x8eb565:0x8eb568])==bytes.fromhex("488d05") and 0x1008eb56c+struct.unpack_from("<i",m,0x8eb568)[0]==expected["_XCOMGAME_OnInit"]
+ assert struct.unpack_from("<Q",m,0x31775b8+16+0x2c0)[0]==expected["__ZN11UXComEngine18GetProfileSettingsEv"]
+ assert bytes(m[0xd4de04:0xd4de0b])==bytes.fromhex("488b87080d0000")
+ assert call(0xd46355)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
+ assert call(0xd4638e)==expected["__ZN15FConfigCacheIni6GetStrEPKDsS1_S1_"]
+ assert call(0xd4651b)==expected["__ZN7UObject16StaticLoadObjectEP6UClassPS_PKDsS4_jP11UPackageMapj"]
+ assert struct.unpack_from("<Q",m,0x30c26b0+16+0x28)[0]==expected["__ZN15FConfigCacheIni25Parse1ToNSectionOfStringsEPKDsS1_S1_R4TMapI7FString6TArrayIS3_17FDefaultAllocatorE20FDefaultSetAllocatorES1_"]
+ assert call(0xd1060f)==expected["__Z22GRegisterPreGCCallbackPFvvEi"] and call(0xd10620)==expected["__Z23GRegisterPostGCCallbackPFvvEi"]
+ assert call(0x1148e39)==expected["__ZN7UObject8PostLoadEv"] and call(0x1148ea3)==expected["__ZN14UAkAudioDevice3GetEv"] and call(0x1148eff)==expected["__ZN14UAkAudioDevice8LoadBankEPKDsiRj"]
+ assert call(0xd106b1)==expected["__ZN7UObject9AddToRootEv"]
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")

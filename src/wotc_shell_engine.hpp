@@ -4,6 +4,7 @@
 // initialization-success flags. The transient package identity is declared
 // as the already initialized Core package scope, not a native UE3 pointer.
 #include "wotc_shell_actor_runtime.hpp"
+#include "wotc_engine_spawn_asset.hpp"
 #include <filesystem>
 #include <fstream>
 #include <mach/mach_time.h>
@@ -22,6 +23,20 @@ inline EngineConfigLayer read_engine_class_layer(const std::filesystem::path&pat
  }
  require(f.eof()&&!out.gameEngine.empty(),"missing engine class source layer");return out;
 }
+// Read one explicit installed source config section; no user config or
+// profile access, and duplicates are refused instead of guessed.
+inline std::map<std::string,std::string> read_boot_config(const std::filesystem::path& path,const std::string& name,const std::set<std::string>& keys){
+ require(std::filesystem::is_regular_file(path)&&!std::filesystem::is_symlink(path)&&std::filesystem::file_size(path)<8*1024*1024,"actual source config extent");
+ std::ifstream f(path);require(bool(f),"actual source config open");std::map<std::string,std::string> out;std::string line;bool section=false;
+ auto trim=[](std::string x){auto a=x.find_first_not_of(" \t\r"),b=x.find_last_not_of(" \t\r");return a==std::string::npos?std::string():x.substr(a,b-a+1);};
+ while(std::getline(f,line)){require(line.size()<65536,"source config line extent");line=trim(line);if(line.empty()||line[0]==';'||line[0]=='#')continue;
+  if(line[0]=='['){section=line=="["+name+"]";continue;}if(!section)continue;auto at=line.find('=');if(at==std::string::npos)continue;
+  auto k=trim(line.substr(0,at)),v=trim(line.substr(at+1));if(keys.contains(k))require(out.emplace(k,v).second,"ambiguous source config key");
+ }require(f.eof()&&out.size()==keys.size(),"missing source config key");return out;
+}
+struct ContentInitPending{std::vector<std::string> loadingPaths;size_t resourceCount=0;uint8_t preGCSlot=0,postGCSlot=0;int32_t event=0,package=0;std::array<int32_t,2> banks{};std::array<std::string,2> bankNames;bool autoLoad=false;size_t rootedEvents=0;};
+struct AchievementDate{int32_t year=0,month=0,day=0;float seconds=0;};
+struct AchievementInitState{std::array<AchievementDate,4> dates;std::vector<std::string> groups;bool profileNull=false,complete=false;};
 struct BootObject{RuntimeHandle handle{},outer{};ScriptRef cls{},cdo{};ExactName name;std::string nativeScopeIdentity;std::map<std::string,RuntimeField> defaults;};
 struct SeedState{uint64_t counter=0,requests=0;uint32_t seed=0,globalSRand=0,macdoze=0,engineSync=0,cdoLastInit=0;bool initialized=false;};
 inline uint32_t first_macdoze_next(uint32_t state){return ((state*214013u+2531011u)>>16)&0x7fffu;}
@@ -92,7 +107,7 @@ struct EngineContentPlan{
 };
 class EngineBootRuntime{
  const ScriptBindings&b_;std::vector<BootObject> records_;RuntimeHandle transient_{},engine_{},red_{},content_{};
- bool redActivated_=false,complete_=false;uint32_t epoch_=1;uint64_t scriptWarningFlags_=0;SeedState seed_;std::vector<RuntimeHandle> names_,localTags_;std::map<std::string,RuntimeHandle> engineFields_;RuntimeHandle eventManager_,analytics_;std::set<std::string> metricFilter_;std::map<std::string,LocalRegistration> registrations_;bool analyticsInitialized_=false;RuntimeHandle achievement_;std::vector<LocalRegistration> achievementRegistrations_;ScriptRef achievementOnInit_{};
+ bool redActivated_=false,complete_=false;uint32_t epoch_=1;uint64_t scriptWarningFlags_=0;SeedState seed_;std::vector<RuntimeHandle> names_,localTags_;std::map<std::string,RuntimeHandle> engineFields_;RuntimeHandle eventManager_,analytics_;std::set<std::string> metricFilter_;std::map<std::string,LocalRegistration> registrations_;bool analyticsInitialized_=false;RuntimeHandle achievement_;std::vector<LocalRegistration> achievementRegistrations_;ScriptRef achievementOnInit_{};AchievementInitState achievementState_;RuntimeHandle achievementGlobal_,card_,cardGlobal_,spawn_,spawnGlobal_;std::optional<SpawnAssetGraph> spawnGraph_;std::optional<ContentInitPending> contentInit_;
  static std::string stringValue(const RuntimeField&f){
   require(f.kind=="StrProperty","engine string field");Cursor c{f.payload};auto n=c.i32();require(n>0&&size_t(n)==c.b.size()-4&&c.b.back()==0,"engine ANSI string");return std::string(reinterpret_cast<const char*>(c.b.data()+4),size_t(n)-1);
  }
@@ -108,7 +123,7 @@ class EngineBootRuntime{
   o.name=ExactName::ansi(b_.name(cls));o.name.instance=1;return o;
  }
  RuntimeHandle insert(BootObject o,RuntimeHandle outer){
-  require(records_.size()<16,"engine boot registry cap");o.outer=outer;o.handle={uint32_t(records_.size()+1),epoch_};records_.push_back(std::move(o));return records_.back().handle;
+  require(records_.size()<32,"engine boot registry cap");o.outer=outer;o.handle={uint32_t(records_.size()+1),epoch_};records_.push_back(std::move(o));return records_.back().handle;
  }
  ScriptRef member(ScriptRef cl,const char*n,const char*k){auto q=b_.child(cl,ExactName::ansi(n),k);require(q.has_value(),"actual boot member");return *q;}
  ScriptRef nativeMethod(ScriptRef cl,const char*n){auto q=b_.method(cl,std::nullopt,ExactName::ansi(n));require(q.has_value(),"actual engine native method");auto f=read_frontend_field(b_.package(q->source).meta,q->object,b_.payload(*q));require(f.funcFlags&0x400,"actual native function");return *q;}
@@ -290,6 +305,125 @@ public:
   achievement_=insert(std::move(tr),engine_);engineFields_.emplace("m_AchievementTracker",achievement_);achievementRegistrations_=std::move(pending);achievementOnInit_=*on;
   return {achievement_,achievementRegistrations_.size(),shared,*on,size_t(f.scriptData),digest};
  }
+ AchievementInitState finishAchievementInit(const std::filesystem::path& config){
+  require(achievement_&&achievementOnInit_.object&&achievementRegistrations_.size()==21&&!achievementState_.complete&&!achievementGlobal_,"actual achievement OnInit lifecycle");
+  auto tracker=object(achievement_).cls;auto timeClass=b_.root_class(2,"X2StrategyGameRulesetDataStructures");require(timeClass.has_value(),"actual date source class");
+  auto time=b_.method(*timeClass,std::nullopt,ExactName::ansi("SetTime"));require(time.has_value(),"actual SetTime source method");auto& tm=b_.package(timeClass->source).meta;auto tcd=class_default_ref(tm,timeClass->object,b_.payload(*timeClass));auto traw=b_.payload({timeClass->source,tcd});auto timeTags=read_cdo_envelopes(tm,tcd,traw);
+  auto dateStart=read_boot_config(config,"XComGame.X2StrategyGameRulesetDataStructures",{"START_DAY","START_MONTH","START_YEAR"});
+  auto number=[&](const std::string& key){auto t=std::find_if(timeTags.begin(),timeTags.end(),[&](auto& x){return ascii_name(tm,x.name)==key;});require(t!=timeTags.end()&&!t->arrayIndex&&!t->name.instance&&ascii_name(tm,t->type)=="IntProperty"&&t->valueSize==4,"actual date source default");Cursor c{traw,t->valueOffset};auto n=c.i32();require(dateStart.at(key)==std::to_string(n),"actual source CDO/config date agreement");return n;};
+  auto year=number("START_YEAR"),month=number("START_MONTH"),day=number("START_DAY");
+  auto code=[&](ScriptRef q){auto raw=b_.payload(q);auto f=read_frontend_field(b_.package(q.source).meta,q.object,raw);return std::vector<uint8_t>(raw.begin()+f.scriptOffset,raw.begin()+f.scriptOffset+f.scriptData);};
+  auto bytes=code(*time);require(bytes.size()==201,"actual SetTime source byte count");Cursor v{bytes};
+  auto op=[&](uint8_t n){require(shell_byte(v)==n,"actual SetTime expression opcode");};
+  auto ref=[&](){auto r=b_.resolve(time->source,v.i32());require(r.has_value(),"actual date property operand");return *r;};
+  auto var=[&](const char* name){op(0);require(ref()==member(*time,name,"IntProperty"),"actual SetTime argument field");};
+  auto strField=[&](const char* name,bool write){op(0x35);auto f=ref(),decl=ref();require(b_.qualified(decl)=="XComGame.X2StrategyGameRulesetDataStructures.TDateTime"&&b_.object(f).outer==decl.object&&b_.name(f)==name,"actual TDateTime member");op(0);op(write?1:0);op(0x48);require(ref()==member(*time,"kDateTime","StructProperty"),"actual SetTime reference argument");};
+  auto native=[&](uint8_t tok,const char* name){op(tok);auto core=b_.root_class(0,"Object");require(core.has_value(),"actual native arithmetic root");auto r=nativeMethod(*core,name);auto f=read_frontend_field(b_.package(r.source).meta,r.object,b_.payload(r));require(f.nativeToken==tok,"actual arithmetic native index");};
+  auto small=[&](uint8_t n){op(0x2c);op(n);};
+  // Original in/out TDateTime: seconds + minutes*60 + hours*60*60;
+  // follow its exact typed property operands and cold branch.
+  op(0x0f);strField("m_fTime",true);op(0x38);op(0x3f);native(146,"Add_IntInt");native(146,"Add_IntInt");var("iSecond");native(144,"Multiply_IntInt");var("iMinute");small(60);op(0x16);op(0x16);native(144,"Multiply_IntInt");native(144,"Multiply_IntInt");var("iHour");small(60);op(0x16);small(60);op(0x16);op(0x16);
+  op(0x0f);strField("m_iDay",true);var("iDay");op(0x0f);strField("m_iMonth",true);var("iMonth");op(0x0f);strField("m_iYear",true);var("iYear");
+  op(7);require(shell_word(v)==318,"actual month-overflow branch target");native(151,"Greater_IntInt");strField("m_iMonth",false);small(12);op(0x16);
+  // Validate but don't execute overflow branch for original admitted dates.
+  op(0x0f);strField("m_iMonth",true);native(146,"Add_IntInt");native(253,"Percent_IntInt");strField("m_iMonth",false);small(12);op(0x16);op(0x26);op(0x16);native(161,"AddEqual_IntInt");strField("m_iYear",true);op(0x26);op(0x16);op(4);op(0x0b);op(0x53);require(v.p==v.b.size(),"actual SetTime complete source");
+  auto on=code(achievementOnInit_);Cursor c{on};auto ex=[&](uint8_t n){require(shell_byte(c)==n,"actual Achievement OnInit expression");};
+  auto rr=[&](){auto r=b_.resolve(achievementOnInit_.source,c.i32());require(r.has_value(),"actual Achievement OnInit operand");return *r;};
+  auto nam=[&](){auto&m=b_.package(achievementOnInit_.source).meta;auto idx=c.i32(),num=c.i32();require(idx>=0&&size_t(idx)<m.nameTable.size()&&!num,"actual source name");return ascii_name(m,{m.nameTable[idx],num});};
+  auto path=[&](std::string expected){auto r=rr();require(b_.qualified(r)==expected,"actual Achievement OnInit exact source path");return r;};
+  auto constByte=[&](uint8_t n){ex(0x2c);ex(n);};
+  auto start=[&](const char* n){ex(0x12);ex(0x20);require(rr()==*timeClass&&shell_word(c)==9,"actual date config class context");auto d=rr();require(d==member(*timeClass,n,"IntProperty"),"actual date config reference");ex(0);ex(2);require(rr()==d,"actual class default date operand");return number(n);};
+  AchievementInitState next;
+  const char* fields[]={"GameStartTime","June1st","July15th","July31st"};
+  for(size_t i=0;i<4;++i){ex(0x12);ex(0x20);require(rr()==*timeClass&&shell_word(c)==(i==0?112:i==1?55:56)&&c.u32()==0,"actual SetTime static class context");ex(0);ex(0x1b);require(nam()=="SetTime","actual date call name");ex(1);require(rr()==member(tracker,fields[i],"StructProperty"),"actual by-reference date destination");ex(0x25);ex(0x25);ex(0x25);
+   int y,m,d;if(!i){m=start("START_MONTH");d=start("START_DAY");y=start("START_YEAR");}
+   else{m=i==1?6:7;d=i==1?1:i==2?15:31;constByte(uint8_t(m));if(i==1)ex(0x26);else constByte(uint8_t(d));y=start("START_YEAR");}ex(0x16);require(m>=1&&m<=12&&d>=1&&d<=31,"unqualified date normalization branch");
+   next.dates[i]={y,m,d,float(0+0*60+0*60*60)};
+  }
+  require(next.dates[0].year==year&&next.dates[0].month==month&&next.dates[0].day==day,"actual configured date");
+  ex(0x0f);ex(0x36);ex(1);auto groups=member(tracker,"arrSkulljackedUnitGroups","ArrayProperty");require(rr()==groups,"actual initial group array");ex(0x25);
+  const char* expectedGroups[]={"AdventTrooper","AdventCaptain","AdventShieldBearer","AdventStunLancer","AdventPurifier","AdventPriest","Cyberus"};
+  for(auto g:expectedGroups){ex(0x55);ex(1);require(rr()==groups&&shell_word(c)==10,"actual dynamic name insertion");ex(0x21);auto name=nam();require(name==g,"actual source unit group");ex(0x16);next.groups.push_back(std::move(name));}
+  // Actual native getter returns the as-yet-unassigned engine +d08
+  // pointer. The source field lacks a CDO override; inherited native
+  // zero initialization and preceding Init path are independently
+  // pinned. Do not read real user profiles or invent a loaded one.
+  auto e=object(engine_);auto profileClass=b_.root_class(2,"XComOnlineProfileSettings");
+  require(profileClass.has_value()&&!e.defaults.contains("XComProfileSettings")&&!engineField("XComProfileSettings"),"actual cold engine profile context");
+  auto pf=member(e.cls,"XComProfileSettings","ObjectProperty");auto raw=b_.payload(pf);Cursor pc{raw,raw.size()-4};require(b_.resolve(pf.source,pc.i32())==profileClass,"actual profile pointer field type");nativeMethod(e.cls,"GetProfileSettings");
+  ex(0x0f);ex(0);auto local=member(achievementOnInit_,"Profile","ObjectProperty");require(rr()==local,"actual local profile");ex(0x2e);require(rr()==*profileClass,"actual profile cast class");ex(0x19);
+  ex(0x12);ex(0x20);path("Engine.Engine");require(shell_word(c)==10,"actual Engine class context");path("Engine.Engine.GetEngine.ReturnValue");ex(0);ex(0x1c);path("Engine.Engine.GetEngine");ex(0x16);
+  require(shell_word(c)==10,"actual virtual profile context");path("Engine.Engine.GetProfileSettings.ReturnValue");ex(0);ex(0x1b);require(nam()=="GetProfileSettings","actual native profile lookup");ex(0x16);
+  ex(7);require(shell_word(c)==679,"actual null profile branch");ex(119);auto core=b_.root_class(0,"Object");require(core.has_value(),"actual object comparison root");auto ne=nativeMethod(*core,"NotEqual_ObjectObject");require(read_frontend_field(b_.package(ne.source).meta,ne.object,b_.payload(ne)).nativeToken==119,"actual native object inequality");ex(0);require(rr()==local,"actual local profile comparison");ex(0x2a);ex(0x16);
+  // Exact non-null branch cannot run in declared cold startup (no
+  // profile loaded); validate complete source shape and return target.
+  ex(0x0f);ex(0x36);ex(0x19);ex(0x19);ex(0);require(rr()==local&&shell_word(c)==9,"actual skipped local profile context");auto d=path("XComGame.XComOnlineProfileSettings.Data");ex(0);ex(1);require(rr()==d&&shell_word(c)==9,"actual skipped profile data operand");auto a=path("XComGame.XComOnlineProfileSettingsDataBlob.arrbSkulljackedUnits");ex(0);ex(1);require(rr()==a,"actual skipped profile array");ex(0x36);ex(1);require(rr()==groups,"actual skipped source group length");ex(4);ex(0x0b);ex(0x53);require(c.p==c.b.size(),"actual OnInit complete source");
+  next.profileNull=true;next.complete=true;achievementState_=next;
+  // Original Engine publishes global only after the native Init returns.
+  achievementGlobal_=achievement_;return next;
+ }
+ RuntimeHandle enterCardManager(){
+  require(achievementState_.complete&&achievementGlobal_==achievement_&&!card_,"actual following CardManager allocation");
+  auto cls=b_.root_class(2,"X2CardManager");require(cls.has_value(),"actual CardManager source");auto e=object(engine_).cls;auto field=member(e,"CardManager","ObjectProperty");auto raw=b_.payload(field);Cursor c{raw,raw.size()-4};require(b_.resolve(field.source,c.i32())==cls&&!object(engine_).defaults.contains("CardManager"),"actual CardManager pointer");auto a=defaults(*cls);require(a.defaults.empty(),"actual CardManager cold defaults");
+  card_=insert(std::move(a),engine_);engineFields_.emplace("CardManager",card_);cardGlobal_=card_;return card_;
+ }
+ RuntimeHandle enterSpawnManager(const std::filesystem::path& config,const PackageMetadata&m,const std::function<std::vector<uint8_t>(int32_t)>& read){
+  require(card_&&cardGlobal_==card_&&!spawn_&&!spawnGraph_,"actual configured spawn startup sequence");
+  auto choice=read_boot_config(config,"EngineInit",{"SpawnManagerArchetypePathName"});require(choice.at("SpawnManagerArchetypePathName")=="\"XComSpawnManager.SpawnManager\"","actual configured spawn archetype path");
+  auto graph=load_spawn_asset(b_,m,read);auto cl=object(engine_).cls;auto f=member(cl,"SpawnManager","ObjectProperty");auto raw=b_.payload(f);Cursor c{raw,raw.size()-4};require(b_.resolve(f.source,c.i32())==graph.cls&&!object(engine_).defaults.contains("SpawnManager"),"actual spawn manager engine pointer");
+  // Qualified original static load graph with package-owned archetype
+  // and nested distribution children. Authored field overlays retained
+  // in the graph with exact local reference ids, not misinterpreted as
+  // script-package CDO refs. No tactical AI methods executed here.
+  BootObject pkg;pkg.nativeScopeIdentity="Core.Package";pkg.name=ExactName::ansi("XComSpawnManager");auto owner=insert(std::move(pkg),{});
+  auto a=defaults(graph.cls);a.name=ExactName::ansi("SpawnManager");a.nativeScopeIdentity="XComSpawnManager.SpawnManager";spawn_=insert(std::move(a),owner);
+  for(size_t i=0;i<graph.sourceArchetypes.size();++i){auto sr=graph.sourceArchetypes[i];BootObject child;child.cls=graph.curveClass;child.cdo={graph.curveClass.source,class_default_ref(b_.package(graph.curveClass.source).meta,graph.curveClass.object,b_.payload(graph.curveClass))};child.name=ExactName::ansi(b_.name(sr));child.nativeScopeIdentity="XComSpawnManager.SpawnManager."+b_.name(sr);graph.runtimeCurves[i]=insert(std::move(child),spawn_);}
+  spawnGraph_=std::move(graph);engineFields_.emplace("SpawnManager",spawn_);spawnGlobal_=spawn_;return spawn_;
+ }
+ const SpawnAssetGraph& spawnGraph()const{require(spawnGraph_.has_value()&&spawnGlobal_==spawn_,"actual published spawn source graph");return *spawnGraph_;}
+ RuntimeHandle enterContentManager(){
+  require(spawnGraph_&&spawnGlobal_==spawn_&&!content_,"actual content follows configured spawn manager");
+  auto cls=b_.root_class(2,"XComContentManager");require(cls.has_value(),"actual ContentManager class");auto raw=b_.payload(member(object(engine_).cls,"ContentManager","ObjectProperty"));Cursor c{raw,raw.size()-4};require(b_.resolve(2,c.i32())==cls,"actual content manager field type");
+  // Original xcom engine d465b6 allocation, d465bb publication and
+  // d465c5 Init; only publication occurs at this boundary, since
+  // original Init still needs actual content/resource loader callbacks.
+  content_=insert(defaults(*cls),engine_);engineFields_.emplace("ContentManager",content_);return content_;
+ }
+ ContentInitPending enterContentInit(const std::filesystem::path& config,const PackageMetadata&m,const std::function<std::vector<uint8_t>(int32_t)>& read){
+  require(content_&&!contentInit_&&!complete_,"actual content init sequence");
+  auto obj=object(content_);auto field=obj.defaults.at("LoadingMovieAudioEventPaths");require(field.kind=="ArrayProperty","actual configured event paths");Cursor c{field.payload};auto count=c.u32();require(count==11,"actual cold loading event count");
+  ContentInitPending next;for(size_t i=0;i<count;++i){auto n=c.i32();require(n>1&&n<256,"actual event path units");c.need(n);require(c.b[c.p+n-1]==0,"actual event path terminator");next.loadingPaths.emplace_back(reinterpret_cast<const char*>(c.b.data()+c.p),size_t(n)-1);c.skip(n);}require(c.p==c.b.size(),"actual event path array extent");
+  require(std::filesystem::is_regular_file(config)&&!std::filesystem::is_symlink(config)&&std::filesystem::file_size(config)<8*1024*1024,"actual source content config extent");
+  std::ifstream f(config);require(bool(f),"actual source content config open");std::string line,section;bool tagsSeen=false;std::vector<std::string> paths;
+  auto trim=[](std::string x){auto a=x.find_first_not_of(" \t\r"),b=x.find_last_not_of(" \t\r");return a==std::string::npos?std::string():x.substr(a,b-a+1);};
+  while(std::getline(f,line)){require(line.size()<65536,"actual content config line extent");line=trim(line);if(line.empty()||line[0]==';'||line[0]=='#')continue;
+   if(line[0]=='['){section=line;if(section=="[Content.GameContentTags]"){require(!tagsSeen,"actual single Resource/Tag source section");tagsSeen=true;}continue;}
+   if(section=="[Content.GameContentTags]")throw std::invalid_argument("nonempty Resource/Tag map unqualified");
+   if(section=="[XComGame.XComContentManager]"&&line.starts_with("LoadingMovieAudioEventPaths=")){auto v=line.substr(std::string_view("LoadingMovieAudioEventPaths=").size());require(v.size()>2&&v.front()=='"'&&v.back()=='"',"actual content config event path");paths.push_back(v.substr(1,v.size()-2));}
+  }require(f.eof()&&tagsSeen&&paths==next.loadingPaths,"actual source event config matches class default");
+  // Actual native Parse1ToNSectionOfStrings of empty source section,
+  // then stores PreGC/PostGC callbacks in global slots 9. No callbacks
+  // are fired. These are pending portable lifecycle registrations.
+  next.preGCSlot=next.postGCSlot=9;
+  require(next.loadingPaths.front()=="SoundBinks_X2001_Intro.X2_001_Intro","actual first loading event path");
+  auto find=[&](int32_t outer,const char*n){std::vector<int32_t> ids;for(size_t i=0;i<m.exports.size();++i){auto&o=m.exports[i];if(o.outer==outer&&!o.name.instance&&ascii_name(m,o.name)==n)ids.push_back(int32_t(i+1));}require(ids.size()==1,"actual first event object identity");return ids[0];};
+  auto isClass=[&](int32_t r,const char* pkg,const char* n){auto&o=m.object(r);require(o.cls<0,"actual event asset class import");auto& cl=m.object(o.cls);require(ascii_name(m,cl.name)==n&&cl.outer<0&&ascii_name(m,m.object(cl.outer).name)==pkg&&ascii_name(m,cl.classPackage)=="Core"&&ascii_name(m,cl.className)=="Class","exact audio metadata class");};
+  next.package=find(0,"SoundBinks_X2001_Intro");next.event=find(next.package,"X2_001_Intro");isClass(next.event,"Engine","AkEvent");
+  auto ev=b_.root_class(1,"AkEvent"),bank=b_.root_class(1,"AkBank");require(ev&&bank,"actual source event/bank classes");
+  require(m.object(next.event).size==68,"metadata-only first event extent");auto raw=read(next.event);Cursor e{raw};require(e.u32()==2,"actual first event net index");auto tags=asset_tags(e,m);require(e.p==e.b.size()&&tags.size()==2,"actual event metadata tag extent");
+  const char* required[]={"RequiredBank","RequiredBankAlt"};
+  for(size_t i=0;i<2;++i){auto d=member(*ev,required[i],"ObjectProperty");auto db=b_.payload(d);Cursor dr{db,db.size()-4};require(b_.resolve(d.source,dr.i32())==bank,"actual required bank source field type");
+   auto& t=tags.at(required[i]);require(t.kind=="ObjectProperty","actual bank metadata reference");Cursor k{t.bytes};auto r=k.i32();require(r>0&&m.object(r).outer==next.package,"actual source bank ownership");isClass(r,"Engine","AkBank");next.banks[i]=r;next.bankNames[i]=ascii_name(m,m.object(r).name);
+   // Each AkBank export is only 12 bytes of object metadata, not
+   // a bank/media payload. Do not read bank files or call audio.
+   require(m.object(r).size==12,"bank metadata-only extent");auto rb=read(r);Cursor q{rb};require(q.u32()==i&&asset_tags(q,m).empty()&&q.p==q.b.size(),"actual bank object has no default overrides");
+  }
+  auto bd=defaults(*bank);member(*bank,"AutoLoad","BoolProperty");auto bflag=bd.defaults.at("AutoLoad");require(bflag.kind=="BoolProperty"&&bflag.payload==std::vector<uint8_t>{1},"actual inherited bank AutoLoad true");next.autoLoad=true;
+  // Real AkBank::PostLoad invokes native Load, which still requires
+  // the actual Engine sound flags/device/Wwise bank-load path. Neither
+  // an audio callback nor a successful AddToRoot is fabricated.
+  contentInit_=next;return next;
+ }
  RuntimeHandle engineField(std::string n)const{auto it=engineFields_.find(n);return it==engineFields_.end()?RuntimeHandle{}:it->second;}
  std::string tagValue(RuntimeHandle h)const{return stringValue(object(h).defaults.at("Tag"));}
  const BootObject& object(RuntimeHandle h)const{require(h&&h.generation==epoch_&&h.slot<=records_.size()&&records_[h.slot-1].handle==h,"stale engine boot handle");return records_[h.slot-1];}
@@ -299,6 +433,6 @@ public:
  bool redActivated()const{return redActivated_;}
  uint64_t scriptWarningFlags()const{return scriptWarningFlags_;}
  bool complete()const{return complete_;}
- void rollback(){require(epoch_!=UINT32_MAX,"boot generation cap");++epoch_;records_.clear();transient_={};engine_={};red_={};content_={};redActivated_=false;scriptWarningFlags_=0;seed_={};names_.clear();localTags_.clear();engineFields_.clear();eventManager_={};analytics_={};metricFilter_.clear();registrations_.clear();analyticsInitialized_=false;achievement_={};achievementRegistrations_.clear();achievementOnInit_={};complete_=false;}
+ void rollback(){require(epoch_!=UINT32_MAX,"boot generation cap");++epoch_;records_.clear();transient_={};engine_={};red_={};content_={};redActivated_=false;scriptWarningFlags_=0;seed_={};names_.clear();localTags_.clear();engineFields_.clear();eventManager_={};analytics_={};metricFilter_.clear();registrations_.clear();analyticsInitialized_=false;achievement_={};achievementRegistrations_.clear();achievementOnInit_={};achievementState_={};achievementGlobal_={};card_={};cardGlobal_={};spawn_={};spawnGlobal_={};spawnGraph_.reset();contentInit_.reset();complete_=false;}
 };
 }
