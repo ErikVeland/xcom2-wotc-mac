@@ -37,7 +37,7 @@ def isolate(exe, count, data, package_root, timeout):
     check(result.returncode == 0, f"{exe.name} failed: {result.returncode}")
     return result.stdout
 
-def qualify(root, decoder, reader, n, expect):
+def verified_header(root, decoder, n, expect):
     expected_src, expected_raw, extent, names, imports, exports = expect
     p = root / (n + ".upk")
     check(p.is_file() and not p.is_symlink(), "missing or redirected package")
@@ -75,6 +75,11 @@ def qualify(root, decoder, reader, n, expect):
             total += len(decoded)
         check(total == raw and not f.read(1) and source.hexdigest() == expected_src
               and decoded_sha.hexdigest() == expected_raw and len(head) == header_size, "decoded fingerprint")
+    return bytes(head), raw
+
+def qualify(root, decoder, reader, n, expect):
+    head, raw = verified_header(root, decoder, n, expect)
+    _, _, _, names, imports, exports = expect
     metadata = json.loads(isolate(reader, raw, head, root, 30))
     check((metadata["names"], metadata["imports"], metadata["exports"], metadata["ranges"]) ==
           (names,imports,exports,exports), "metadata totals")

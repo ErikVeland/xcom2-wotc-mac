@@ -39,6 +39,7 @@ int main(int argc,char** argv){
     auto b=fixture();auto m=read_wotc_header(b,b.size()+8);
     assert(m.imports.size()==1&&m.exports.size()==2&&m.atoms.size()==2&&m.ranges==2&&m.generationValues==1);
     assert(m.maxOuterDepth==2&&m.ambiguousKeys==1);
+    assert(m.imports[0].classPackage==m.imports[0].name&&m.imports[0].className==m.imports[0].name);
     NameRef p[]={m.imports[0].name,m.exports[0].name};assert(m.path(p)==std::vector<int32_t>({1,2}));
     for(size_t k=0;k<b.size();++k)rejects([&]{read_wotc_header(std::span(b).first(k),b.size()+8);});
     size_t summary=18; // magic, versions, header size, length, "P\\0"

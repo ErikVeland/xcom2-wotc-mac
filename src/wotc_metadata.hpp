@@ -30,7 +30,7 @@ struct Cursor {
     }
 };
 struct NameRef{uint32_t atom;int32_t instance;bool operator==(const NameRef&)const=default;};
-struct Object{int32_t outer; NameRef name; int32_t cls=0,super=0,archetype=0;uint32_t size=0,offset=0;};
+struct Object{int32_t outer; NameRef name; int32_t cls=0,super=0,archetype=0;uint32_t size=0,offset=0; NameRef classPackage{},className{};};
 struct ChildKey {int32_t outer;NameRef name;bool operator==(const ChildKey&) const=default;};
 struct ChildHash {size_t operator()(const ChildKey& k)const noexcept {
     size_t h=std::hash<int32_t>{}(k.outer);h^=size_t(k.name.atom)+0x9e3779b9+(h<<6)+(h>>2);
@@ -88,7 +88,7 @@ inline PackageMetadata read_wotc_header(std::span<const uint8_t> b,uint64_t rawE
     auto nr=[&m](Cursor& q){int32_t n=q.i32(),i=q.i32();require(n>=0&&size_t(n)<m.nameTable.size()&&i>=0,"bad FName reference");return NameRef{m.nameTable[n],i};};
     auto ref=[&](Cursor& q){auto r=q.i32();require(r>=-ni&&r<=ne,"bad object reference");return r;};
     Cursor imports{b.subspan(io,eo-io)};m.imports.reserve(ni);
-    for(int i=0;i<ni;++i){(void)nr(imports);(void)nr(imports);auto outer=ref(imports);auto name=nr(imports);m.imports.push_back({outer,name});}
+    for(int i=0;i<ni;++i){auto cp=nr(imports),cn=nr(imports);auto outer=ref(imports);auto name=nr(imports);Object entry{outer,name};entry.classPackage=cp;entry.className=cn;m.imports.push_back(entry);}
     require(imports.p==imports.b.size(),"import extent");
     Cursor exports{b.subspan(eo,dep-eo)};m.exports.reserve(ne);
     std::vector<std::pair<uint64_t,uint64_t>> ranges;ranges.reserve(ne);
