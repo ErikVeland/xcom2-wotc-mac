@@ -16,3 +16,52 @@ The shipped frontend map named under Engine.PackagesToAlwaysCook is XComShell. U
 | 3duibp_shell.upk | 5880 | UE3 845/120 internal package summary |
 These are installed/config witnesses, not a complete observed dynamic load closure. Shell variants, XPACK assets, Wwise menu bank, localization, font packages and mods require actual resolution; no character/save data was read. Private existing decoder qualifies Core/Engine/XComGame; startup outer wrapper may exceed previous 60 MiB qualification cap. No compatibility assumptions for equal-length chunks.
 Next gates: (1) validate startup + localization outer wrappers with exact decoded bytes and expanded bounded streaming, (2) qualify actual internal shell package layouts, (3) resolve startup class and frontend object's transitive import/serialized ranges (mod precedence included), (4) implement UE3 serialized UObject/property construction, executable UnrealScript interpreter/native class methods and initialization lifecycle, (5) actual GFx UI and input/event bridge with verified Scaleform assets, shell world/material/texture pipeline and production Metal backend, (6) platform services with explicit missing dependencies, (7) load real interactive frontend and verify meaningful menu transitions against installed original. No native menu or gameplay presently demonstrated.
+
+## Qualified physical metadata (13:08 Brisbane, 27 Dec 2026)
+The outer wrapper now has an explicit separate codec identity, 256 MiB logical cap,
+2 MiB blocks, exact descriptor/physical EOF validation, and a 16 MiB maximum read.
+The internal reader projects only metadata: the descriptor insertion is exactly
+16 bytes per chunk, and first logical compressed byte equals the name-table
+offset. This removes the inserted descriptor bytes solely for parsing table
+offsets; canonical logical reads still refuse the unqualified summary prefix.
+ARM64 and Rosetta tests independently match Python name/import/export parsing,
+package-root identities, selected class export identities, and SHA-256 of
+the header. No protected bytes retained. External reference codec is private,
+not product-linked; both native builds share it, not two independent codecs.
+
+| Actual package | Names | Imports | Exports |
+|---|---:|---:|---:|
+| Core | 866 | 18 | 1615 |
+| Engine | 18678 | 170 | 28384 |
+| XComGame | 86732 | 2377 | 168834 |
+| Startup | 14397 | 94 | 8571 |
+| Startup_LOC_INT | 53 | 6 | 10 |
+| XComShell | 5518 | 437 | 14078 |
+| UICollection_Shell_SF | 205 | 15 | 181 |
+| GFxShellComponents_SF | 38 | 7 | 5 |
+| 3DUIBP_Shell | 187 | 32 | 20 |
+| XPACK_Shell_Chosen | 4602 | 455 | 18301 |
+| XPACK_Shell_Intro | 4121 | 423 | 9976 |
+
+Full Startup wrapper streamed independently: 43 blocks, 89,575,110 decoded
+bytes SHA256 c8816470c5ed6d1d7093bbc9ffc903247c980481907be6cf275f6b0e7ef41806.
+Startup_LOC_INT: one block, 252,600 bytes SHA256
+2f34091c925979e5ee880a08ad13e9cb9660d61f5af3ed1a898cf961c2aad0b9.
+No equal extent candidate. Both strict reference metadata profiles passed.
+All eight configured startup package roots verified in merged Startup (seven)
+and Startup_LOC_INT (UEFonts). Actual XComGame class exports UIShell,
+XComMainMenuGame and XComStartupGameInfo confirmed. They are serialized class
+objects, not runnable methods; their bytecode and native bindings remain open.
+
+Actual direct import-root candidates include Core/Engine/XComGame, GFxUI,
+GameFramework, IpDrv, OnlineSubsystemSteamworks; all seven have matching
+standalone packages. UICollection_Shell imports gfxComponents,
+gfxGamepadIcons, gfxXComIcons; gfxComponents/gfxXComIcons have matching _sf
+files; gfxGamepadIcons has no exact standalone candidate. The physical shell
+imports EngineDebugMaterials, EngineMaterials, EngineResources, UI_3D and
+XComEngineMaterials with no exact standalone candidate and several effects
+(e.g. FX_Gremlin, FX_Psi_Loot) that have seek-free package candidates.
+Do not guess root aliases from case-folded filename matches: resolve package
+exports and exact import identities, detect ambiguity and mod precedence.
+Root-name lists and header hashes for all 11 packages are in scratch
+frontend-arm64.log and frontend-x86_64.log, byte-identical by cmp.

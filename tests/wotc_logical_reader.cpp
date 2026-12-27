@@ -74,5 +74,23 @@ int main(){
  // Symlink final components rejected without resolving target.
  auto link=f.name+"-link";assert(symlink(f.name.c_str(),link.c_str())==0);
  fail([&]{LogicalReader x(link,synthetic);});unlink(link.c_str());
+ // Outer wrapper rows and explicit codec identity, exact extent and cap.
+ std::vector<uint8_t> outer(38);put(outer,0,0x9e2a83c1);put(outer,4,2097152);
+ put(outer,8,6);put(outer,12,2097160);put(outer,16,3);put(outer,20,2097152);
+ put(outer,24,3);put(outer,28,8);outer[32]=10;outer[35]=20;
+ FixtureFile of(outer);
+ LogicalReader ordr(of.name,[](uint32_t id,const ChunkBlock&,auto packed,auto out){
+  assert(id==outerWrapperCodec);std::fill(out.begin(),out.end(),packed[0]);return BlockDecodeResult{packed.size(),out.size()};
+ },2097160,PackageLayout::outerWrapper);
+ assert(ordr.read(2097150,4)==std::vector<uint8_t>({10,10,20,20}));
+ assert(ordr.stats().decodes==2&&ordr.stats().peakResidentBytes==2097160);
+ fail([&]{ordr.read(2097160,1);});
+ fail([&]{LogicalReader wrong(of.name,synthetic);});
+ auto malformed=outer;put(malformed,12,257u*1024*1024);FixtureFile mf(malformed);
+ fail([&]{LogicalReader x(mf.name,{},0,PackageLayout::outerWrapper);});
+ malformed=outer;put(malformed,8,7);FixtureFile badExtent(malformed);
+ fail([&]{LogicalReader x(badExtent.name,{},0,PackageLayout::outerWrapper);});
+ // Metadata projection must refuse an unproven name table offset.
+ fail([&]{r.metadata_header();});
  std::cout<<"PASS revision-checked bounded logical reads; exact decoder contract, LRU, atomic rejection, concurrent duplicate suppression, stale poisoning and equal-extent refusal\n";
 }
