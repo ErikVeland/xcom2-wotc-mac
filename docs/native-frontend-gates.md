@@ -385,3 +385,49 @@ real interpreter behavior in the bounded domain, not a simulated menu.
 The actual original native implementation bodies/optional defaults remain
 unqualified, and actual GameInfo instance construction and arbitration state
 must not be invented.
+
+### Installed native dispatch and arithmetic qualification
+
+The installed x86_64 executable revision SHA256
+850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3
+has 122,507 LC_FUNCTION_STARTS entries. The read-only inspector verifies
+nine Core.Object native declarations against unique name/member-pointer
+registration rows and independently locates exact initializer instructions
+that copy the same 16-byte member pointer into the numeric dispatch slots.
+No symbol-name heuristic is needed for these nine matches. It refuses
+any other executable revision. The primary numeric dispatch base is
+0x1035f7d40; the independent primitive-cast base is 0x103607d50.
+The 12 verified slot identities comprise those nine native declarations,
+the two VM opcodes and one cast:
+
+- opcode 74 (EmptyParm), routine 0x100b71990, length 48. Disassembly
+  shows frame flag bit 2 set and three frame reference slots cleared;
+  no result pointer write. This supports omission preserving the initialized
+  parameter value, but is not a complete FFrame implementation.
+- opcode 56 (PrimitiveCast), routine 0x100b756a0, length 64. The next
+  byte selects a member pointer from the independent cast table.
+- cast 0x4a, routine 0x100b76c00, length 240. String-to-int wrapper
+  calls helper 0x101602770. Helper semantics are not yet qualified.
+- native 146 (+), 153 (>=), 251 (Clamp): independently interpreted
+  installed x86 result-producing tails and original C++20 implementations
+  match all 33,993 cases per architecture (ARM64 and Rosetta x86_64).
+  Cases include int32 overflow/wrap, extreme signed comparisons and inverted
+  Clamp bounds. Clamp prioritizes the lower bound when value < lower,
+  even for inverted bounds; otherwise the upper bound is applied.
+  The frame parameter slots were verified via preceding indirect dispatch
+  calls to argument evaluators. These are arithmetic return semantics only,
+  not a native wrapper/FFrame execution claim. The model is not yet connected
+  to the startup VM, deliberately preserving its fail-closed behavior.
+
+Observed native optional defaults: InStr has initially false/false/-1
+for the last three arguments; Mid has initially INT_MAX for omitted count.
+These are wrapper initialization literals, not qualification of full string
+helper behavior. The next actual VM gate remains Core.Object.Left followed
+by FString storage/comparison/substrings, optional-parameter dispatch and
+string-to-int conversion. The original executable is read only; no game
+process was launched; no routine bytes or assets are saved in this repository.
+This is not a main-menu or game execution claim.
+
+Reproduce from local installed executable, existing private declaration receipt,
+and independently compiled ARM64/x86_64 probes with tools/inspect_native_registry.py
+and tools/qualify_integer_primitives.py. The private receipts are not committed.
