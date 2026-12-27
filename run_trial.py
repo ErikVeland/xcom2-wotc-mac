@@ -29,8 +29,34 @@ def main():
     variant=sys.argv[1];p=TRIAL/variant; sb=TRIAL/(variant+'.sb'); r=json.loads((TRIAL/'receipt.json').read_text()); e=r['variants'][variant]
     if p.resolve()!=p or any((p/x).is_symlink() for x in ('Home','Tmp')) or p.parent!=TRIAL:raise SystemExit('Unsafe profile')
     if (p/'started.json').exists():raise SystemExit('Single-use profile already started; retain receipts and make a fresh clone for repeat.')
+    print(f"Checking {variant} test profile. Please wait for LAUNCH.",flush=True)
     current=inventory(p)
-    if hashlib.sha256(json.dumps(current,sort_keys=True,separators=(',',':')).encode()).hexdigest()!=e['manifest_sha256']:raise SystemExit('Profile changed; do not run')
+    expected=dict(r['source_manifest'])
+    expected[str(INI)]={**expected[str(INI)],'sha256':e['ini_sha256']}
+    # Finder may rewrite its existing directory-view metadata merely when opening
+    # the trial tree. Permit byte drift ONLY in the ten observed, regular Home
+    # .DS_Store entries at known paths, with identical type/mode. No broad glob,
+    # no extra/missing paths, no symlink exemption, no other differing content.
+    finder_paths={
+        'Home/.DS_Store',
+        'Home/Library/.DS_Store',
+        'Home/Library/Application Support/.DS_Store',
+        'Home/Library/Application Support/Feral Interactive/.DS_Store',
+        'Home/Library/Application Support/Feral Interactive/XCOM 2 WotC/.DS_Store',
+        'Home/Library/Application Support/Feral Interactive/XCOM 2 WotC/VFS/.DS_Store',
+        'Home/Library/Application Support/Feral Interactive/XCOM 2 WotC/VFS/Local/.DS_Store',
+        'Home/Library/Application Support/Feral Interactive/XCOM 2 WotC/VFS/Local/my games/.DS_Store',
+        'Home/Library/Application Support/Feral Interactive/XCOM 2 WotC/VFS/Local/my games/XCOM2 War of the Chosen/.DS_Store',
+        'Home/Library/Application Support/Feral Interactive/XCOM 2 WotC/VFS/Local/mods_lowercase/.DS_Store',
+    }
+    changed=[]
+    for k in finder_paths:
+        a,b=expected.get(k),current.get(k)
+        if a!=b and a and b and set(a)==set(b)=={'sha256','mode'} and a['mode']==b['mode']:
+            current[k]=a
+            changed.append(k)
+    if hashlib.sha256(json.dumps(current,sort_keys=True,separators=(',',':')).encode()).hexdigest()!=e['manifest_sha256']:raise SystemExit('Profile changed beyond expected Finder view metadata; do not run')
+    print(f'Profile verified; ignored {len(changed)} regular Finder metadata changes only.',flush=True)
     for path,key in ((p/EXE,'executable_sha256'),(p/SAVE,'save_sha256'),(p/INI,'ini_sha256'),(p/MODS,'mods_sha256'),(sb,'sandbox_sha256')):
         if sha(path)!=e[key]:raise SystemExit('Pinned identity changed')
     if sha(ORIGINAL)!=R['source_game_sha256'] or sha(ORIGINAL_SAVE)!=e['save_sha256']:raise SystemExit('Original executable or selected save changed; no trial.')
@@ -40,7 +66,6 @@ def main():
     subprocess.run(['/usr/bin/sandbox-exec','-f',str(sb),'/usr/bin/python3','-B','-c',PREFLIGHT,str(TRIAL/'IsolationCanary')],env=env,check=True)
     if len(sys.argv)==3:return
     check_quiescent()
-    if input(f'Run {variant} with isolated copied profile and same 221 mods? Type RUN: ')!='RUN':return
     with (OLD/'benchmark.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB);check_quiescent()
         print('Start stopwatch at LAUNCH. Stop when menu first accepts input; record seconds separately. Do not skip legal screen.',flush=True)
