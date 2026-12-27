@@ -95,7 +95,7 @@ def cdo(r):
    if n in focus:relevant.append((n,typ,index,value,offset))
   elif typ not in ("IntProperty","FloatProperty","ObjectProperty","NameProperty","StrProperty","ArrayProperty","DelegateProperty","InterfaceProperty","ComponentProperty","ClassProperty","StringRefProperty"):raise ValueError("unsupported CDO tag "+typ)
   assert p+size<=len(z)
-  if n in focus and typ=="IntProperty":assert size==4;relevant.append((n,typ,index,struct.unpack_from("<i",z,p)[0],offset))
+  if n in focus and typ in ("IntProperty","FloatProperty"):assert size==4;relevant.append((n,typ,index,struct.unpack_from("<i" if typ=="IntProperty" else "<f",z,p)[0],offset))
   p+=size;count[typ]+=1
  assert p==len(z)
  return qualified(r),len(z),dict(sorted(count.items())),relevant,hashlib.sha256(z).hexdigest()

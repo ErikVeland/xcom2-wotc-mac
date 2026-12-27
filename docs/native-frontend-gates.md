@@ -492,3 +492,52 @@ previous strict unimplemented-native boundary. The probe test output is
 asserted against exact expected methods, values, both class paths, the
 spectator-tag witness and the next actual unresolved field. No proprietary
 routine bytes, original package copies or private config data are committed.
+
+### Real GameDifficulty and GameSpeed branch; TimeLimit construction gate
+
+The third serialized Engine.GameInfo.InitGame assignment is a FloatProperty
+rather than an enum or byte. Independent installed CDO inspection verifies
+GameDifficulty = 1.0 at tag offset 104, property flags 0x44000; installed
+BaseGame.ini and copied generated config both agree on +1.0.
+The actual expression is FMax(0.0, float(GetIntOption(Options,
+"Difficulty", int(GameDifficulty)))). The installed binary yields
+unique numeric initializer member-pointer bindings:
+
+- native FMax (245), 0x100b59120; finite B <= A ? A : B SSE result
+  selection, including first-operand selection at signed-zero ties.
+- cast 0x3f, 0x100b75aa0; integer-to-float conversion.
+- cast 0x44, 0x100b75ea0; truncating float-to-integer conversion.
+- native Max (250), 0x100b5b350; signed integer maximum result tail.
+
+Pinned binary hashes and four inspected tails are checked on every
+qualify_float_primitives.py run. Independent finite-domain models match
+original C++ implementation in 15,000 cases each ARM64/x86_64, including
+signed zero. Unqualified rounding (integer magnitude beyond 2^24),
+nonfinite and overflowing casts are refused, not estimated.
+
+Actual startup traces for both real startup class chains advance through
+MaxPlayers, MaxSpectators and GameDifficulty; empty fixture gives
+16/2/1.0, explicit ?MaxPlayers=24?Difficulty=3 gives 24/2/3.0.
+The next actual local assignment invokes ParseOption("GameSpeed") via
+the validated option script. Both fixtures execute the actual non-equality
+condition and skip the real Engine.GameInfo.SetGameSpeed call at proven
+memory branch target 265, verifying the entire skipped instruction extent.
+Nonempty GameSpeed is intentionally refused because world/time-dilation
+effects are not qualified.
+
+The next exact executable gate is Engine.GameInfo.TimeLimit via native Max
+(250) and GetIntOption. Its IntProperty flags are 0x4000, but no explicit
+TimeLimit tag exists in any inherited CDO, and no matching installed or
+generated config value exists. Independent Python inspection and the
+native CDO/config test both confirm absence. Do not equate an absent
+serialized scalar tag with a constructed instance's zero value: actual
+UObject construction/default propagation is unqualified. This gate stops
+before the next genuine Actor.Spawn(BroadcastHandlerClass, ...) expression.
+The subsequent object construction/native execution chain remains to be
+implemented; no shell/menu is rendered.
+
+Both architectures produce identical, strictly asserted trace SHA256
+193e9d1c81c1ca70dc81fa4d800069b716da2a1990eeed47af850b9afb0762a0.
+Transactional option VM synthetic regression tests pass on each. The
+declared fixture assignments do not mutate external out values or
+construct live UObject instances. Installed game files remain read-only.

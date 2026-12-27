@@ -92,10 +92,12 @@ try:
   assert [r for r in witness if r.startswith("V ")]==["V empty 1  value 16","V nonempty 1  value 24"]
   assert "T witnessed decimal cast" in witness and "T return Engine.GameInfo.GetKeyValue" in witness
   classes=("XComStartupGameInfo","XComMainMenuGame")
-  assert [r for r in witness if r.startswith("Q ")]==[f"Q {name} Engine.GameInfo.{field} {flags} {v} {tag}" for name in classes for field,flags,v,tag in (("MaxSpectators",278528,2,216),("MaxSpectatorsAllowed",0,32,244))]
-  gate="unqualified instance field kind: Engine.GameInfo.GameDifficulty in Engine.GameInfo.InitGame @101"
+  assert [r for r in witness if r.startswith("Q ")]==[f"Q {name} Engine.GameInfo.{field} {flags} {v} {tag}" for name in classes for field,flags,v,tag in (("GameDifficulty",278528,1,104),("MaxSpectators",278528,2,216),("MaxSpectatorsAllowed",0,32,244))]
+  gate="unconstructed TimeLimit fallback: no declared CDO/config value"
   assert [r for r in witness if r.startswith("I ")]==[f"I {name} {fixture} 0 {gate}" for name in classes for fixture in ("empty","nonempty")]
-  assert [r for r in witness if r.startswith("U provisional ")]==[f"U provisional declared CDO/config fixture assignment Engine.GameInfo.{field} = {v}" for name in classes for n in (16,24) for field,v in (("MaxPlayers",n),("MaxSpectators",2))]
+  assert [r for r in witness if r.startswith("U provisional ")]==[f"U provisional declared CDO/config fixture assignment Engine.GameInfo.{field} = {v}" for name in classes for n in (16,24) for field,v in (("MaxPlayers",n),("MaxSpectators",2),("GameDifficulty","1.000000" if n==16 else "3.000000"))]
+  assert witness.count("U declared GameSpeed option empty; skipped actual Engine.GameInfo.SetGameSpeed at exact branch target 265")==4
+  assert witness.count("U assignment dependency Engine.GameInfo.TimeLimit via GetIntOption and native Max index 250")==4
   assert witness[-1]=="P"
   print("\n".join(witness))
   pr.stdin.close();assert pr.wait(timeout=10)==0
