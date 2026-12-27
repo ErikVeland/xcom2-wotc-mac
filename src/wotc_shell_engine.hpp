@@ -71,6 +71,20 @@ inline NativeAnalyticsMetadata read_analytics_literals(const std::filesystem::pa
  out.category=text(0x28f7912);require(out.category=="XComGame.AnalyticsManager","actual local registration category");
  return out;
 }
+struct NativeAchievementMetadata{
+ std::vector<std::tuple<std::string,std::string,uint32_t>> rows;std::string category;
+};
+inline NativeAchievementMetadata read_achievement_literals(const std::filesystem::path&path){
+ require(std::filesystem::is_regular_file(path)&&std::filesystem::file_size(path)==63732204,"actual achievement executable extent");std::ifstream f(path,std::ios::binary);require(bool(f),"actual achievement source");
+ auto read=[&](size_t off,size_t size){require(size<=256&&off+size<=63732204,"bounded achievement literal");std::vector<uint8_t>b(size);f.seekg(off);f.read(reinterpret_cast<char*>(b.data()),size);require(size_t(f.gcount())==size,"achievement source read");return b;};
+ auto name=[&](size_t off){auto b=read(off,7);require(b[0]==0x48&&b[1]==0x8d&&b[2]==0x35,"actual achievement name LEA");Cursor c{b,3};auto str=read(size_t(int64_t(off)+7+c.i32()),256);auto end=std::find(str.begin(),str.end(),0);require(end!=str.begin()&&end!=str.end()&&std::all_of(str.begin(),end,[](auto x){return x>=32&&x<127;}),"actual achievement ASCII literal");return std::string(str.begin(),end);};
+ constexpr std::array<size_t,21> callback={0x8e906c,0x8e9236,0x8e940d,0x8e95d3,0x8e9799,0x8e995f,0x8e9b25,0x8e9ceb,0x8e9eb1,0x8ea077,0x8ea23d,0x8ea403,0x8ea5c9,0x8ea78c,0x8ea946,0x8eab00,0x8eacba,0x8eae74,0x8eb02e,0x8eb1e8,0x8eb3a2};
+ constexpr std::array<size_t,21> event={0x8e9147,0x8e931a,0x8e94e4,0x8e96aa,0x8e9870,0x8e9a36,0x8e9bfc,0x8e9dc2,0x8e9f88,0x8ea14e,0x8ea314,0x8ea4da,0x8ea6a0,0x8ea85d,0x8eaa17,0x8eabd1,0x8ead8b,0x8eaf45,0x8eb0ff,0x8eb2b9,0x8eb473};
+ constexpr std::array<size_t,21> arg={0x8e91ef,0x8e93c6,0x8e958c,0x8e9752,0x8e9918,0x8e9ade,0x8e9ca4,0x8e9e6a,0x8ea030,0x8ea1f6,0x8ea3bc,0x8ea582,0x8ea748,0x8ea902,0x8eaabc,0x8eac76,0x8eae30,0x8eafea,0x8eb1a4,0x8eb35e,0x8eb518};
+ NativeAchievementMetadata out;out.category=name(0x8e9085);
+ for(size_t i=0;i<callback.size();++i){auto a=read(arg[i],12);require(a[0]==0x41&&a[1]==0xb8&&a[6]==0x41&&a[7]==0xb9,"actual achievement delegate args");Cursor c{a,2};require(c.u32()==1,"actual achievement delegate mode");c.skip(2);auto priority=c.u32();require(priority==(i==4?45:50)&&name(callback[i]+25)==out.category,"actual achievement delegate priority and category");out.rows.emplace_back(name(callback[i]),name(event[i]),priority);}
+ return out;
+}
 struct LocalRegistration{std::string event,callback,category;ScriptRef ownerCDO{},method{};uint8_t mode=0;uint32_t priority=0;};
 struct EngineContentPlan{
  ScriptRef engine{},red{},content{},contentField{},redField{},getEngine{},getContent{},virtualContent{},requestContent{};
@@ -78,7 +92,7 @@ struct EngineContentPlan{
 };
 class EngineBootRuntime{
  const ScriptBindings&b_;std::vector<BootObject> records_;RuntimeHandle transient_{},engine_{},red_{},content_{};
- bool redActivated_=false,complete_=false;uint32_t epoch_=1;uint64_t scriptWarningFlags_=0;SeedState seed_;std::vector<RuntimeHandle> names_,localTags_;std::map<std::string,RuntimeHandle> engineFields_;RuntimeHandle eventManager_,analytics_;std::set<std::string> metricFilter_;std::map<std::string,LocalRegistration> registrations_;bool analyticsInitialized_=false;
+ bool redActivated_=false,complete_=false;uint32_t epoch_=1;uint64_t scriptWarningFlags_=0;SeedState seed_;std::vector<RuntimeHandle> names_,localTags_;std::map<std::string,RuntimeHandle> engineFields_;RuntimeHandle eventManager_,analytics_;std::set<std::string> metricFilter_;std::map<std::string,LocalRegistration> registrations_;bool analyticsInitialized_=false;RuntimeHandle achievement_;std::vector<LocalRegistration> achievementRegistrations_;ScriptRef achievementOnInit_{};
  static std::string stringValue(const RuntimeField&f){
   require(f.kind=="StrProperty","engine string field");Cursor c{f.payload};auto n=c.i32();require(n>0&&size_t(n)==c.b.size()-4&&c.b.back()==0,"engine ANSI string");return std::string(reinterpret_cast<const char*>(c.b.data()+4),size_t(n)-1);
  }
@@ -257,6 +271,25 @@ public:
   for(auto& [key,row]:registrations_){add(key);add(row.callback);add(row.category);add(std::to_string(row.mode));add(std::to_string(row.priority));}
   return h;
  }
+ struct AchievementPending{RuntimeHandle handle;size_t own=0,shared=0;ScriptRef callback;size_t stored=0;uint64_t fingerprint=0;};
+ AchievementPending enterAchievementInit(const NativeAchievementMetadata&native){
+  require(analyticsInitialized_&&registrations_.size()==40&&!achievement_&&achievementRegistrations_.empty()&&native.rows.size()==21&&native.category=="XComGame.X2AchievementTracker","actual achievement startup sequence");
+  auto cls=b_.root_class(2,"X2AchievementTracker");require(cls.has_value(),"actual achievement class");auto field=member(object(engine_).cls,"m_AchievementTracker","ObjectProperty");auto raw=b_.payload(field);Cursor c{raw,raw.size()-4};require(b_.resolve(field.source,c.i32())==cls&&!object(engine_).defaults.contains("m_AchievementTracker"),"actual achievement owner pointer");
+  auto tr=defaults(*cls);nativeMethod(*cls,"Init");auto on=b_.method(*cls,std::nullopt,ExactName::ansi("OnInit"));require(on&&b_.qualified(*on)=="XComGame.X2AchievementTracker.OnInit","actual final ProcessEvent target");
+  auto script=b_.payload(*on);auto f=read_frontend_field(b_.package(on->source).meta,on->object,script);require(f.scriptData==478&&f.scriptMemory==682,"actual OnInit source extent");
+  auto fold=[](std::string x){for(auto& ch:x)if(ch>='A'&&ch<='Z')ch=char(ch+32);return x;};
+  std::set<std::string> seen;std::vector<LocalRegistration> pending;size_t shared=0;uint64_t digest=14695981039346656037ull;
+  auto add=[&](std::string_view x){for(char ch:x){digest^=uint8_t(ch);digest*=1099511628211ull;}digest^=0;digest*=1099511628211ull;};
+  for(auto& [cb,event,priority]:native.rows){auto fn=b_.method(*cls,std::nullopt,ExactName::ansi(cb));auto key=fold(event);require(fn&&seen.insert(key).second&&(priority==45||priority==50),"actual distinct tracker delegate");if(auto it=registrations_.find(key);it!=registrations_.end()){require(it->second.ownerCDO!=tr.cdo,"actual separate event listener");++shared;}
+   pending.push_back({event,cb,native.category,tr.cdo,*fn,1,priority});for(auto k:{key,cb,native.category,std::to_string(priority)})add(k);
+  }
+  // The original native RegisterForEvent adds a listener distinct by
+  // object/CDO and delegate even where Analytics already registered.
+  // This pending registry records both; it does not dispatch the events
+  // or claim native full ordering of listeners or completion of OnInit.
+  achievement_=insert(std::move(tr),engine_);engineFields_.emplace("m_AchievementTracker",achievement_);achievementRegistrations_=std::move(pending);achievementOnInit_=*on;
+  return {achievement_,achievementRegistrations_.size(),shared,*on,size_t(f.scriptData),digest};
+ }
  RuntimeHandle engineField(std::string n)const{auto it=engineFields_.find(n);return it==engineFields_.end()?RuntimeHandle{}:it->second;}
  std::string tagValue(RuntimeHandle h)const{return stringValue(object(h).defaults.at("Tag"));}
  const BootObject& object(RuntimeHandle h)const{require(h&&h.generation==epoch_&&h.slot<=records_.size()&&records_[h.slot-1].handle==h,"stale engine boot handle");return records_[h.slot-1];}
@@ -266,6 +299,6 @@ public:
  bool redActivated()const{return redActivated_;}
  uint64_t scriptWarningFlags()const{return scriptWarningFlags_;}
  bool complete()const{return complete_;}
- void rollback(){require(epoch_!=UINT32_MAX,"boot generation cap");++epoch_;records_.clear();transient_={};engine_={};red_={};content_={};redActivated_=false;scriptWarningFlags_=0;seed_={};names_.clear();localTags_.clear();engineFields_.clear();eventManager_={};analytics_={};metricFilter_.clear();registrations_.clear();analyticsInitialized_=false;complete_=false;}
+ void rollback(){require(epoch_!=UINT32_MAX,"boot generation cap");++epoch_;records_.clear();transient_={};engine_={};red_={};content_={};redActivated_=false;scriptWarningFlags_=0;seed_={};names_.clear();localTags_.clear();engineFields_.clear();eventManager_={};analytics_={};metricFilter_.clear();registrations_.clear();analyticsInitialized_=false;achievement_={};achievementRegistrations_.clear();achievementOnInit_={};complete_=false;}
 };
 }

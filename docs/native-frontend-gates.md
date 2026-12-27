@@ -1802,3 +1802,7 @@ XComAISpawnManager native setup, before content manager publication.
 Achievement/platform interactions must not be fired or fabricated.
 Engine GetContentManager still returns null; no initialized original
 engine, content object, GRI GameClass or interactive main menu yet.
+
+### Actual achievement listener checkpoint (source-only, no event dispatch)
+
+The original Engine constructs X2AchievementTracker (class 66152 / CDO 66153, one default tag) with engine as Outer at native d462f0, stores +d78, and calls virtual +298 (8e9030). The portable handle is 15. The exact native Init registers 21 source-bound listener delegates on its own CDO, mode 1, priority 50 except KillMail at 45. Eleven event names overlap Analytics; the separate listener identity is retained. Local registration only: nothing is fired, uploaded, or submitted. No claim of full native listener ordering, live game state, or achievement progress. Independent actual executable literal scan and package source method lookup agree with the ARM64 witness: J 15 66152 1 21 11 65840 478 13445678562055965461. Original source OnInit function 65840 is 478 stored/682 expanded bytes; b7b180 UObject::ProcessEvent invocation is reached but not executed by this bounded port. Its source callback must succeed before the tracker global assignment and subsequent CardManager, configured SpawnManager load and ContentManager publication. Content remains null. Original native proof 205 exact symbols and 222 pinned ranges PASS. Actual ARM64 source/actor runtime oracle PASS; no original install modification.

@@ -41,6 +41,8 @@ int main(int argc,char**argv){
  std::cout<<"M "<<managers.first.slot<<' '<<boot.object(managers.first).cls.object<<' '<<boot.object(managers.first).defaults.size()<<' '<<managers.second.slot<<' '<<boot.object(managers.second).cls.object<<' '<<boot.object(managers.second).defaults.size()<<'\n';
  auto exe=path.parent_path().parent_path().parent_path()/"XCOM 2 WotC.app/Contents/MacOS/XCOM 2 WotC";auto analytics=boot.initializeAnalytics(read_analytics_literals(exe));require(analytics.first==351&&analytics.second==40&&boot.analyticsInitialized()&&!boot.getContentManager(eh),"actual completed local analytics init");
  std::cout<<"Y "<<analytics.first<<' '<<analytics.second<<' '<<boot.analyticsInitialized()<<' '<<boot.analyticsFingerprint()<<'\n';
+ auto tracker=boot.enterAchievementInit(read_achievement_literals(exe));require(tracker.own==21&&boot.object(tracker.handle).outer==eh&&!boot.getContentManager(eh)&&!boot.complete(),"actual pending achievement script gate");
+ std::cout<<"J "<<tracker.handle.slot<<' '<<boot.object(tracker.handle).cls.object<<' '<<boot.object(tracker.handle).defaults.size()<<' '<<tracker.own<<' '<<tracker.shared<<' '<<tracker.callback.object<<' '<<tracker.stored<<' '<<tracker.fingerprint<<'\n';
  boot.rollback();require(!boot.getEngine()&&!boot.red()&&!boot.scriptWarningFlags(),"actual engine rollback");bool invalid=false;try{boot.object(eh);}catch(const std::exception&){invalid=true;}require(invalid&&!boot.analyticsInitialized(),"engine handle and local registrations invalidated");
  ShellActorRuntime runtime(bindings,m,roots);
  std::cout<<"W "<<roots.world<<' '<<roots.level<<' '<<roots.worldInfo<<' '<<runtime.actors()<<'\n';

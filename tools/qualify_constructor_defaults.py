@@ -314,6 +314,8 @@ expected.update({"__ZN24UXComGameState_Analytics22BuildFiraxisMetricsSetEv":0x10
 expected.update({"__ZN6AActor29SetCollisionFromCollisionTypeEj":0x100ecfe30,
 "__ZN7UObject15execNot_PreBoolER6FFramePv":0x100b5e060,
 "__ZN7UObject19execNotEqual_IntIntER6FFramePv":0x100b5c220})
+expected.update({"__ZN21UX2AchievementTracker18PrivateStaticClassE":0x1035f2ab0,"__ZN21UX2AchievementTracker4InitEv":0x1008e9030,"__ZTV21UX2AchievementTracker":0x103109698,"_XCOMGAME_OnInit":0x1035f1830,"__ZN7UObject12ProcessEventEP9UFunctionPvS2_":0x100b7b180})
+ranges.update({"8e9030:8eb7b4":"fe18f8702c6908878a4b133f9556a5d0ebbbcbed941517c16a8b55a49353fa60"})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -498,4 +500,8 @@ with open(binary,"rb") as f:
  assert call(0x8c2167)==expected["__ZN24UXComGameState_Analytics22BuildFiraxisMetricsSetEv"]
  assert struct.unpack_from("<Q",m,0x31775b8+16+0x2e8)[0]==expected["__ZN11UXComEngine15GetEventManagerEv"]
  assert struct.unpack_from("<Q",m,0x3109968+16+0x298)[0]==expected["__ZN15UX2EventManager16RegisterForEventER7UObject5FName15FScriptDelegatehiPS0_jS4_b"]
+ assert struct.unpack_from("<Q",m,0x3109698+16+0x298)[0]==expected["__ZN21UX2AchievementTracker4InitEv"]
+ assert struct.unpack_from("<Q",m,0x3109698+16+0x248)[0]==expected["__ZN7UObject12ProcessEventEP9UFunctionPvS2_"]
+ assert call(0xd462f0)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
+ assert bytes(m[0x8eb565:0x8eb568])==bytes.fromhex("488d05") and 0x1008eb56c+struct.unpack_from("<i",m,0x8eb568)[0]==expected["_XCOMGAME_OnInit"]
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")

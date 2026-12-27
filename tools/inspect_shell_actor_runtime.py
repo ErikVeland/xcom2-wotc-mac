@@ -231,6 +231,26 @@ with binary.open("rb") as source, mmap.mmap(source.fileno(),0,access=mmap.ACCESS
  for evt,cb in sorted(rows):
   for v in (evt,cb,"XComGame.AnalyticsManager","1","50"):add(v)
  wanted.insert(5,f"Y 351 40 1 {fingerprint}")
+ # Independent callback/event extraction from actual native LEA sequence,
+ # with exact source class methods and final ProcessEvent OnInit.
+ tracker=child((2,0),"X2AchievementTracker","Class");_,td=overlay(tracker)
+ native_start,native_end=0x8e9030,0x8eb554
+ strings=[]
+ for off in range(native_start,native_end-7):
+  if mm[off:off+3]!=bytes.fromhex("488d35"):continue
+  dest=off+7+struct.unpack_from("<i",mm,off+3)[0]
+  if 0x28f7300<=dest<0x28f7d00:strings.append(literal(off))
+ assert len(strings)==63
+ trows=[]
+ for i in range(21):
+  cb,category,event=strings[i*3:i*3+3];assert category=="XComGame.X2AchievementTracker" and method(tracker,None,cb)
+  trows.append((event.lower(),cb,category,"45" if i==4 else "50"))
+ fingerprint=14695981039346656037
+ for row in trows:
+  for v in row:add(v)
+ shared=len(set(x[0] for x in trows)&set(x[0] for x in rows))
+ on=method(tracker,None,"OnInit");assert on and len(code(on))==478
+ wanted.insert(6,f"J 15 {tracker[1]} {len(td)} 21 {shared} {on[1]} {len(code(on))} {fingerprint}")
 from qualify_chunk_map import oracle
 ready=0;refused=collections.Counter();ambiguity=0;pos=4;shared=0
 def outer_metadata(path):
@@ -306,7 +326,7 @@ try:
   if line.startswith("Q "):
    assert not qseen;qseen=True
    tick,requests,seed,rand=map(int,line.split()[1:]);assert requests==1 and seed==tick&0xffffffff and rand==(((seed*214013+2531011)&0xffffffff)>>16)&0x7fff
-  if line.startswith(("E ","N ","L ","T ","M ","Y ","W ","A ","O ","G ","S ","X ")):seen.append(line)
+  if line.startswith(("E ","N ","L ","T ","M ","Y ","J ","W ","A ","O ","G ","S ","X ")):seen.append(line)
   if line=="P":break
  pr.stdin.close();assert pr.wait(timeout=10)==0;assert qseen and seen==wanted,(seen,wanted)
  print("PASS source registry, actual environment actor and pending GRI callback/rollback")
