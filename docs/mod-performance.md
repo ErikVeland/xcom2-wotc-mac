@@ -33,3 +33,24 @@ arch -x86_64 build/stream_plan-x86_64
 ```
 
 No installed WotC SDK manifest (602410) or SDK folder found in the inspected Games Steam library. No download or entitlement assumption. The public SDK interface inventory is still a necessary next step. This planner is intentionally contract-agnostic until SDK and engine behaviour can be validated.
+
+## Actual patched desktop run: 27 December, 11:22 AEST
+
+Erik tested the isolated Intel patch and reported no meaningful improvement to menu or saved-game loading. The private patched run opened and closed normally from 11:22:30 to 11:26:22. Source executable and game data remain separate. There is no completed controlled baseline with the same save, warm/cold state and installed profile, so no speedup is asserted.
+
+Observed existing engine log timestamps (seconds in its internal clock, not menu-ready measurements):
+
+| Event | Time |
+|---|---:|
+| First engine log | 19.75 |
+| End of DLC discovery (242 checks, including workshop entries; not equivalent to active mod count) | 23.48 |
+| OnlineEventMgr (reported save wait 0) | 58.38 |
+| Four related Ninjato/VortexNinjato template warnings, missing SilentTakedown ability | 111.70 |
+| OnlineEventMgr (reported save wait 0) | 111.83 |
+| Plot_CSH_Stronghold_TLE FileIO/Map report (9.96 seconds) | 136.85 |
+| Loading movie time reported 34.3 seconds | 146.28 |
+| Game log closed | 247.65 |
+
+Discovery took 3.73 seconds; the following 34.90-second unlogged interval is the startup priority. Another 53.32 seconds between two engine messages includes unknown work and potential player time; it is not attributable to any one subsystem. The 34.3-second movie is real, not a measure of the entire saved-game load. The four template warnings indicate a compatibility lead, not evidence of the primary performance bottleneck. An older original run has a different configuration/date and a 51.12-second comparable unlogged interval; no valid A/B conclusion. Existing original launch log for 00:48 is truncated and cannot establish menu-ready time. Do not disable mods, delete caches, change saves or claim graphics improvements from this.
+
+The 31-byte tactical request-resource patch does not address the startup observations. New private diagnostic wrappers `Profile Patched.command` and `Profile Baseline.command` use the original isolated runner, then opt-in to 2-second 10ms stack snapshots at 8,25,45,65,85,105,125,145,165,185,210 seconds for only its exact direct child/executable; no sudo or global environment modification. A failed identity check or unavailable sample terminates sampling. Test validated exact path/parent negative cases and an actual disposable /bin/sleep child produced a sample; actual game profiling not yet run. Results are private, not performance benchmark timings. No forced new game launch. Record real load timings, compare call stacks and leave speculative patches alone until root cause is measured. Continue original bounded native logical-to-physical compressed package reader work for all active mod formats in parallel.
