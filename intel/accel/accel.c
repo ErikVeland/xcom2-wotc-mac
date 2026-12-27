@@ -2,8 +2,9 @@
 //
 // Inserted with DYLD_INSERT_LIBRARIES into an isolated copy. It never edits code. It swaps entries in
 // tables of function pointers, and only after the executable's UUID and every original entry match.
-// The X2A variable picks parts: alloc, find, loc, read, text, wait, overlap, metal, trace. Any other value only
-// records timings. X2A_FPS holds the frame rate to an even pace and needs the metal part.
+// The X2A variable picks parts: alloc, find, loc, read, text, wait, overlap, metal, shaders, trace. Any other
+// value only records timings. The shaders part saves the source of every shader the metal part sees.
+// X2A_FPS holds the frame rate to an even pace and needs the metal part.
 #include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -427,6 +428,8 @@ static id new_pipeline(id self, SEL command, id descriptor, id *error) {
     return state;
 }
 
+static bool keep_shaders;
+
 static id new_library(id self, SEL command, id source, id options, id *error) {
     (void)command;
     id local = NULL;
@@ -435,6 +438,7 @@ static id new_library(id self, SEL command, id source, id options, id *error) {
     atomic_fetch_add_explicit(&library_ns, now() - start, memory_order_relaxed);
     uint64_t index = atomic_fetch_add_explicit(&libraries, 1, memory_order_relaxed);
     if (index < sizeof sources / sizeof *sources) atomic_store(&sources[index], SEND(id)(source, sel("copy")));
+    if (keep_shaders) save_text("msl", index, text(source));
     if (!library) {
         uint64_t n = atomic_fetch_add(&libraries_failed, 1);
         if (n < 200) {
@@ -777,6 +781,7 @@ __attribute__((constructor)) static void start(void) {
         getdata_orig = AT(getdata_fn, 0x1ac44a0);
         if (swap(V_GETDATA, 0x1ac44a0, (void *)hook_getdata)) note("overlap on");
     }
+    keep_shaders = strstr(parts, "shaders") != NULL;
     if (strstr(parts, "metal")) note(start_metal() ? "metal on" : "SKIP metal");
     pthread_t t;
     if (!pthread_create(&t, NULL, watch, strstr(parts, "trace") ? &t0 : NULL)) pthread_detach(t);

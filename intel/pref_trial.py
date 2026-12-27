@@ -38,7 +38,7 @@ ACCEL = ROOT / 'accel'
 PLAY = ROOT / 'Play'  # the one copy that is reused, so progress in it is kept
 PLAY_ACCEL = ROOT / 'accel-play'  # a build that has finished missions without a crash
 PLAY_PARTS = ('alloc', 'find', 'loc', 'read', 'metal')
-ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'text', 'wait', 'overlap', 'metal', 'trace', 'watch')  # watch only records timings
+ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'text', 'wait', 'overlap', 'metal', 'shaders', 'trace', 'watch')  # watch only records timings
 PARTS = ('Home', 'XCOM 2 WotC.app', 'XCOM2Data')
 MARKERS = {
     'saves_checked_s': re.compile(r'\[(\d+\.\d+)\].*OnlineEventMgr waited'),
