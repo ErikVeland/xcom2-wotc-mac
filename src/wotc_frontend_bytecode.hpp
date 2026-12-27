@@ -7,7 +7,7 @@
 namespace xcom_native {
 struct ScriptEnvelope {
  uint32_t tokens=0,objectRefs=0,nameRefs=0,labels=0,nativeCalls=0;
- uint32_t storedBytes=0,memoryBytes=0;
+ uint32_t storedBytes=0,memoryBytes=0;bool beginAtZero=false;
 };
 inline ScriptEnvelope read_startup_script(const PackageMetadata& m,int32_t ref,std::span<const uint8_t> payload){
  auto& o=m.object(ref);auto kind=object_name(m,o.cls);require(kind=="Function"||kind=="State","script kind");
@@ -37,6 +37,7 @@ inline ScriptEnvelope read_startup_script(const PackageMetadata& m,int32_t ref,s
     for(;;){
      auto name=fname();auto target=c.u32();add(4);
      if(ascii_name(m,name)=="None"){require(!name.instance&&target==65535,"label terminator");break;}
+     if(!name.instance&&ascii_name(m,name)=="Begin"&&target==0)stats.beginAtZero=true;
      require(stats.labels<1024&&target<f.scriptMemory,"state label target");++stats.labels;targets.insert(target);
     }
     break;}
