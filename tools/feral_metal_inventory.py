@@ -3,7 +3,6 @@
 
   feral_metal_inventory.py DB                    passes, render targets and blending
   feral_metal_inventory.py DB --shader NAME      inputs of the shaders whose name contains NAME
-  feral_metal_inventory.py DB --msl DIR          name the shaders the add-on saved (part `shaders`)
 
 Reads the database only. It prints names and layouts, never shader code.
 """
@@ -136,29 +135,14 @@ def show_shader(db, wanted):
         raise SystemExit(f'No shader name contains {wanted}.')
 
 
-def show_msl(db, folder):
-    names = {msl_key(dxbc): name for _, name, dxbc in db.shaders()}
-    files = sorted(folder.glob('msl-*.txt'))
-    unknown = 0
-    for path in files:
-        match = re.search(r'\b(\w+?)_main_((?:[0-9a-f]{8}_){3}[0-9a-f]{8})', path.read_text(errors='replace'))
-        name = match and names.get(match[2])
-        unknown += not name
-        print(f'{path.name}  {match[1] if match else "?":9} {name or "(not in the database)"}')
-    print(f'{len(files)} saved shaders, {unknown} without a name')
-
-
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('db', type=Path)
     p.add_argument('--shader')
-    p.add_argument('--msl', type=Path)
     a = p.parse_args()
     db = Database(a.db)
     if a.shader:
         show_shader(db, a.shader)
-    elif a.msl:
-        show_msl(db, a.msl)
     else:
         show_passes(db)
 
