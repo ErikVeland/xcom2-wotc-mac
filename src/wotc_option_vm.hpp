@@ -1,8 +1,9 @@
 #pragma once
 // Typed transactional evaluator for witnessed option-method script trees.
-// No native implementation is installed: exact native declaration/argument
-// verification terminates at a concrete blocker rather than a guessed result.
+// Opt-in installed-revision arithmetic and ASCII string witnesses only.
+// Unsupported native declarations, casts and contexts fail closed.
 #include "wotc_option_program.hpp"
+#include "wotc_option_primitives.hpp"
 #include <memory>
 #include <variant>
 namespace xcom_native {
@@ -30,6 +31,7 @@ class OptionVm{
  std::set<ScriptRef,ScriptRefLess> accepted_;
  std::map<uint32_t,ScriptRef> native_;
  ScriptRef cls_;
+ bool witnessed_=false;
  OptionVmResult result_;
  struct Eval{std::optional<OptionValue> value;OptionCellPtr cell;bool empty=false;};
  struct Frame{std::map<int32_t,OptionCellPtr> cells;std::optional<OptionType> returnType;};
@@ -61,7 +63,7 @@ class OptionVm{
   }
   require(next==args.size(),"option formal count");return frame;
  }
- Eval invoke_native(uint32_t index,std::span<const Eval> args){
+ Eval invoke_native(uint32_t index,std::span<const Eval> args,ScriptRef context){
   auto found=native_.find(index);require(found!=native_.end(),"unqualified native index");
   auto fn=found->second;size_t n=0,omitted=0;bool ret=false;
   for(auto form:option_formals(bindings_,fn)){
@@ -74,6 +76,21 @@ class OptionVm{
   }
   require(n==args.size(),"native argument count");
   auto target=bindings_.qualified(fn);result_.trace.push_back("native declaration "+target+" index "+std::to_string(index)+" omitted "+std::to_string(omitted));
+  if(witnessed_){
+   auto integer=[&](size_t i){return std::get<int32_t>(value(args[i]));};
+   auto string=[&](size_t i){return std::get<std::string>(value(args[i]));};
+   std::optional<OptionValue> out;
+   if(index==128&&target=="Core.Object.Left"&&omitted==0)out=witnessed_left(string(0),integer(1));
+   else if(index==127&&target=="Core.Object.Mid"&&(omitted==0||args[2].empty))out=witnessed_mid(string(0),integer(1),args[2].empty?INT32_MAX:integer(2));
+   else if(index==126&&target=="Core.Object.InStr"&&omitted==3&&args[2].empty&&args[3].empty&&args[4].empty)out=witnessed_instr(string(0),string(1));
+   else if(index==122&&target=="Core.Object.EqualEqual_StrStr"&&omitted==0&&bindings_.qualified(context)=="Engine.GameInfo.GrabOption")out=witnessed_str_equal(string(0),string(1),false);
+   else if(index==123&&target=="Core.Object.NotEqual_StrStr"&&omitted==0)out=!witnessed_str_equal(string(0),string(1),false);
+   else if(index==124&&target=="Core.Object.ComplementEqual_StrStr"&&omitted==0)out=witnessed_str_equal(string(0),string(1),true);
+   else if(index==146&&target=="Core.Object.Add_IntInt"&&omitted==0)out=witnessed_int_add(integer(0),integer(1));
+   else if(index==153&&target=="Core.Object.GreaterEqual_IntInt"&&omitted==0)out=witnessed_int_ge(integer(0),integer(1));
+   else if(index==251&&target=="Core.Object.Clamp"&&omitted==0)out=witnessed_int_clamp(integer(0),integer(1),integer(2));
+   if(out){result_.trace.push_back("witnessed return "+target);return {*out,{},false};}
+  }
   throw std::runtime_error("unverified native semantics: "+target+" (index "+std::to_string(index)+", omitted "+std::to_string(omitted)+")");
  }
  Eval eval(const OptionNode& node,ScriptRef fn,Frame& frame,size_t depth){
@@ -94,11 +111,12 @@ class OptionVm{
    case OptionOp::primitiveCast:{
     auto v=value(one());
     if(node.cast==0x2d){require(option_type(v)==OptionType::boolean,"option bool wrapper");return {v,{},false};}
+    if(witnessed_&&node.cast==0x4a&&option_type(v)==OptionType::string){auto out=witnessed_decimal(std::get<std::string>(v));result_.trace.push_back("witnessed decimal cast");return {OptionValue(out),{},false};}
     throw std::runtime_error("unverified primitive cast semantics");}
    case OptionOp::virtualCall:case OptionOp::globalCall:case OptionOp::finalCall:case OptionOp::nativeCall:{
     std::vector<Eval> args;args.reserve(node.children.size());
     for(auto& child:node.children)args.push_back(eval(child,fn,frame,depth+1));
-    if(node.op==OptionOp::nativeCall)return invoke_native(node.native,args);
+    if(node.op==OptionOp::nativeCall)return invoke_native(node.native,args,fn);
     std::optional<ScriptRef> target;
     if(node.op==OptionOp::finalCall)target=bindings_.resolve(fn.source,node.object);
     else {const auto&m=bindings_.package(fn.source).meta;target=bindings_.method(cls_,std::nullopt,{m.atoms.at(node.name.atom),node.name.instance});}
@@ -133,8 +151,8 @@ class OptionVm{
   throw std::runtime_error("option execution fell through");
  }
 public:
- OptionVm(const ScriptBindings& b,std::set<ScriptRef,ScriptRefLess> accepted,std::map<uint32_t,ScriptRef> native)
-  :bindings_(b),accepted_(std::move(accepted)),native_(std::move(native)){require(!accepted_.empty()&&accepted_.size()<=16,"option accepted method cap");}
+ OptionVm(const ScriptBindings& b,std::set<ScriptRef,ScriptRefLess> accepted,std::map<uint32_t,ScriptRef> native,bool witnessed=false)
+  :bindings_(b),accepted_(std::move(accepted)),native_(std::move(native)),witnessed_(witnessed){require(!accepted_.empty()&&accepted_.size()<=16,"option accepted method cap");}
  OptionVmResult run(ScriptRef cls,ScriptRef entry,std::span<const OptionArgument> args){
   result_={};cls_=cls;
   try{

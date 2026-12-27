@@ -3,7 +3,10 @@
 pinned read-only inspection. No raw payloads saved, no game process."""
 import ast,collections,hashlib,pathlib,re,struct,subprocess,sys
 from qualify_wotc_metadata import EXPECTED
-root,reader,decoder,generated,receipt=map(pathlib.Path,sys.argv[1:])
+root,reader,decoder,generated,receipt=map(pathlib.Path,sys.argv[1:6])
+witnessed=len(sys.argv)==7
+if witnessed:
+ assert hashlib.file_digest(open(sys.argv[6],"rb"),"sha256").hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
 profile='(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read* (subpath "/Users/veland") (subpath "/Volumes/Media") (subpath "/Volumes/Games/SteamLibrary"))'
 aliases=("core","engine","xcomgame")
 class Source:
@@ -56,7 +59,7 @@ for name,chain,baseline in lineages:
  expected.append("C matching declared CDO/config witnesses only")
 expected.extend(f"N {i} {n}" for i,n in sorted(native.items()))
 source=[Source(n) for n in aliases]
-pr=subprocess.Popen([str(reader)]+[str(s.path) for s in source]+[str(base),str(installed),str(generated)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+pr=subprocess.Popen([str(reader)]+[str(s.path) for s in source]+[str(base),str(installed),str(generated)]+(["witnessed"] if witnessed else []),stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 try:
  observed=[]
  while True:
@@ -84,6 +87,21 @@ try:
  # stop at the first unimplemented primitive. Independent AST receipt shows
  # GetIntOption -> ParseOption -> GrabOption -> native Left as the first
  # required call. Both inputs are explicit fixtures, not launch state.
+ if witnessed:
+  witness=observed[pos:]
+  assert [r for r in witness if r.startswith("V ")]==["V empty 1  value 16","V nonempty 1  value 24"]
+  assert "T witnessed decimal cast" in witness and "T return Engine.GameInfo.GetKeyValue" in witness
+  classes=("XComStartupGameInfo","XComMainMenuGame")
+  assert [r for r in witness if r.startswith("Q ")]==[f"Q {name} Engine.GameInfo.{field} {flags} {v} {tag}" for name in classes for field,flags,v,tag in (("MaxSpectators",278528,2,216),("MaxSpectatorsAllowed",0,32,244))]
+  gate="unqualified instance field kind: Engine.GameInfo.GameDifficulty in Engine.GameInfo.InitGame @101"
+  assert [r for r in witness if r.startswith("I ")]==[f"I {name} {fixture} 0 {gate}" for name in classes for fixture in ("empty","nonempty")]
+  assert [r for r in witness if r.startswith("U provisional ")]==[f"U provisional declared CDO/config fixture assignment Engine.GameInfo.{field} = {v}" for name in classes for n in (16,24) for field,v in (("MaxPlayers",n),("MaxSpectators",2))]
+  assert witness[-1]=="P"
+  print("\n".join(witness))
+  pr.stdin.close();assert pr.wait(timeout=10)==0
+  print("PASS actual package option method results and declared startup assignment/next blocker witnesses")
+  print("ordered actual startup witness SHA256",hashlib.sha256("\n".join(observed).encode()).hexdigest())
+  sys.exit(0)
  for fixture in ("empty","nonempty"):
   assert observed[pos]==f"V {fixture} 0 unverified native semantics: Core.Object.Left (index 128, omitted 0)";pos+=1
   trace=["T enter Engine.GameInfo.GetIntOption","T call Engine.GameInfo.ParseOption","T enter Engine.GameInfo.ParseOption","T call Engine.GameInfo.GrabOption","T enter Engine.GameInfo.GrabOption","T native declaration Core.Object.Left index 128 omitted 0"]

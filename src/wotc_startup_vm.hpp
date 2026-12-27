@@ -4,6 +4,8 @@
 // state stop. Unsupported engine/native behavior is a hard blocker.
 #include "wotc_startup_bindings.hpp"
 #include "wotc_frontend_bytecode.hpp"
+#include "wotc_option_vm.hpp"
+#include "wotc_startup_baseline.hpp"
 #include <memory>
 #include <map>
 #include <sstream>
@@ -16,6 +18,8 @@ class StartupVm{
  ScriptRef cls_;
  std::optional<ScriptRef> state_;
  size_t steps_=0;
+ bool declaredFixture_=false;
+ std::map<ScriptRef,DeclaredScalar,ScriptRefLess> declaredFields_;
  struct Frame{std::map<int32_t,StartupArg> locals;};
  static uint64_t flags(std::span<const uint8_t> b,const std::string& kind){
   size_t expected=(kind=="StrProperty"||kind=="IntProperty"||kind=="BoolProperty")?48:kind=="ObjectProperty"?52:kind=="ClassProperty"?56:0;
@@ -95,7 +99,8 @@ class StartupVm{
   auto instance=[&](const char* kindName){
    require(byte()==0x01,"instance field expression");
    auto r=object();auto target=bindings_.resolve(method.source,r);
-   require(target&&bindings_.is_kind(*target,kindName),"instance field type");
+   if(!target)throw std::runtime_error("unresolved instance field: "+path+" @"+std::to_string(c.p));
+   if(!bindings_.is_kind(*target,kindName))throw std::runtime_error("unqualified instance field kind: "+bindings_.qualified(*target)+" in "+path+" @"+std::to_string(c.p));
    auto owner=bindings_.resolve(target->source,bindings_.object(*target).outer);
    require(owner&&ancestor(*owner,cls_,"Class"),"instance field ancestry");return *target;
   };
@@ -140,7 +145,7 @@ class StartupVm{
      const std::string opts[]={"StrProperty","StrProperty","IntProperty"};signature(*option,opts,true);
      auto arg=get_arg();require(!arg.out,"option argument direction");
      require(byte()==0x1f,"unqualified option string constant");
-     uint32_t length=0;while(byte()){require(++length<=1024,"option string bound");}
+     std::string key;for(auto v=byte();v;v=byte()){require(key.size()<1024,"option string bound");key.push_back(char(v));}
      auto current=instance("IntProperty");require(current==destination,"unexpected option fallback field");
      require(byte()==0x16&&byte()==0x25,"option/clamp argument terminator");
      auto maximum=instance("IntProperty");require(byte()==0x16,"clamp argument terminator");
@@ -148,7 +153,28 @@ class StartupVm{
      result_.trace.push_back("virtual declaration "+bindings_.qualified(*option));
      result_.trace.push_back("native declaration "+bindings_.qualified(*clamp)+" index 251");
      result_.trace.push_back("instance dependency "+bindings_.qualified(maximum));
-     throw std::runtime_error("unconstructed instance values and unimplemented native Clamp: "+path+" @"+std::to_string(pos));
+     if(!declaredFixture_)throw std::runtime_error("unconstructed instance values and unimplemented native Clamp: "+path+" @"+std::to_string(pos));
+     auto dstName=bindings_.qualified(destination),maxName=bindings_.qualified(maximum);
+     require((dstName=="Engine.GameInfo.MaxPlayers"&&maxName=="Engine.GameInfo.MaxPlayersAllowed")||(dstName=="Engine.GameInfo.MaxSpectators"&&maxName=="Engine.GameInfo.MaxSpectatorsAllowed"),"unqualified declared assignment destination");
+     require(declaredFields_.contains(destination)&&declaredFields_.contains(maximum),"missing declared fixture values");
+     auto initial=std::get<int32_t>(declaredFields_.at(destination)), limit=std::get<int32_t>(declaredFields_.at(maximum));
+     auto engine=bindings_.root_class(1,"GameInfo");require(engine.has_value(),"declared option owner");
+     std::set<ScriptRef,ScriptRefLess> accepted;
+     for(auto name:{"GetIntOption","ParseOption","GrabOption","GetKeyValue"}){
+      auto r=bindings_.method(*engine,std::nullopt,ExactName::ansi(name));require(r.has_value(),"declared option closure");accepted.insert(*r);
+     }
+     auto options=std::make_shared<OptionCell>(OptionCell{OptionType::string,OptionValue(*arg.cell)});
+     auto search=std::make_shared<OptionCell>(OptionCell{OptionType::string,OptionValue(key)});
+     auto fallback=std::make_shared<OptionCell>(OptionCell{OptionType::integer,OptionValue(initial)});
+     OptionArgument arguments[]={{options,false},{search,false},{fallback,false}};
+     OptionVm vm(bindings_,std::move(accepted),actual_option_native_declarations(bindings_),true);
+     auto res=vm.run(cls_,*option,arguments);
+     for(auto& line:res.trace)result_.trace.push_back("option "+line);
+     if(!(res.complete&&res.value&&std::holds_alternative<int32_t>(*res.value)))throw std::runtime_error("declared option execution: "+res.blocker);
+     auto assigned=witnessed_int_clamp(std::get<int32_t>(*res.value),0,limit);
+     declaredFields_[destination]=assigned;
+     result_.trace.push_back("provisional declared CDO/config fixture assignment "+bindings_.qualified(destination)+" = "+std::to_string(assigned));
+
     }
    }else if(op==0x07){
     auto lo=byte(),hi=byte();uint32_t target=uint32_t(lo)|(uint32_t(hi)<<8);
@@ -171,11 +197,13 @@ class StartupVm{
   throw std::runtime_error("missing qualified terminal instruction: "+path);
  }
 public:
- explicit StartupVm(const ScriptBindings& bindings):bindings_(bindings){}
+ explicit StartupVm(const ScriptBindings& bindings,bool declaredFixture=false):bindings_(bindings),declaredFixture_(declaredFixture){}
  StartupVmResult run(ScriptRef cls,std::optional<ScriptRef> state,ScriptRef entry,std::span<const StartupArg> args){
   result_={};steps_=0;cls_=cls;state_=state;
   try{
    require(bindings_.is_kind(cls,"Class"),"unqualified runtime class");
+   declaredFields_.clear();
+   if(declaredFixture_)for(auto& f:inherited_baseline(bindings_,cls,true).fields)if(f.value)declaredFields_.emplace(f.declaration,*f.value);
    if(state){require(bindings_.is_kind(*state,"State"),"unqualified runtime state");
     auto owner=bindings_.resolve(state->source,bindings_.object(*state).outer);
     require(owner&&ancestor(*owner,cls,"Class"),"state owner ancestry");}

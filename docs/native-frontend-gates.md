@@ -431,3 +431,64 @@ This is not a main-menu or game execution claim.
 Reproduce from local installed executable, existing private declaration receipt,
 and independently compiled ARM64/x86_64 probes with tools/inspect_native_registry.py
 and tools/qualify_integer_primitives.py. The private receipts are not committed.
+
+### Actual option scripts and first two InitGame assignments
+
+Pinned installed-revision evidence expands the previous native slot witness
+to 16 string helper/control-flow ranges. The ASCII-only bounded original
+implementations are checked against independent control-flow expansion with
+18,000 fixture cases per target architecture. These are control-flow models
+grounded in the exact installed revision, not a claim of native x86 execution.
+The native string domain deliberately refuses non-printable/Unicode input,
+embedded NUL, unknown optional argument combinations and nondecimal casts.
+
+- Left: signed requested-count clamp, FString length includes terminator
+  when nonempty, construction helper allocates count+1 and copies 16-bit
+  code units with a terminator.
+- Mid: unsigned start and wrapped end, clip to actual string length,
+  and omitted count initialized to INT32_MAX.
+- InStr: optional args false/false/-1, ordinary forward case-sensitive
+  UTF-16 unit search. An empty source returns -1 even for an empty needle.
+- Eq/NotEq: native UTF-16 code unit comparison; Eq has a distinct
+  FFrame function-name branch. The installed hardcoded name initializer
+  at 0x100126834 identifies FName 0x232d as DoImportCharacter; ordinary
+  Eq is admitted only for the actual GrabOption method.
+- ComplementEq uses the installed tolower stub; admitted printable ASCII
+  only. Cast uses the native CFStringGetIntValue path with sscanf %X
+  fallback; admitted only signed int32 decimal input within range.
+- Add, GreaterEqual and Clamp reuse the previously differential-qualified
+  arithmetic model.
+
+Actual installed serialized Engine.GameInfo.GetIntOption, ParseOption,
+GrabOption and GetKeyValue execute to returns 16 (empty input) and 24
+(explicit ?MaxPlayers=24) with the proven native semantics. Actual class
+bindings, package hashes, CDO envelopes and prior AST evidence are checked
+on each qualification run. No synthetic startup script is substituted.
+
+The real XComStartupGameInfo.InitGame and XComMainMenuGame.InitGame
+superclass paths subsequently execute the first two genuine Engine.GameInfo
+InitGame assignments in a declared-only CDO/config fixture:
+
+- MaxPlayers = 16 or 24, limit 32.
+- MaxSpectators = 2, limit 32. Independent CDO witness offsets 216 and 244;
+  installed BaseGame.ini and isolated generated config agree on 2,
+  no other spectator override admitted.
+- Next genuine gate: Engine.GameInfo.GameDifficulty at stored offset 101,
+  whose different field type is not yet qualified.
+
+Both architectures produce byte-identical traces, witness SHA256
+f6446ccd33aaefb2eea38794b2fbc1e720846d332192dc7115bbcacce10a5558.
+Both InitGame transactions fail closed at the next unknown field and leave
+external out parameters unchanged. The provisional declared field
+assignments do not become a live UObject instance. PendingMatch's
+unconstructed arbitration state remains unresolved. Nothing is rendered,
+and the actual main menu is **not yet operational**.
+
+Reproduction: run inspect_native_registry.py and qualify_option_primitives.py
+against the installed executable and independently compiled probes; use
+qualify_startup_profile.py with the optional sixth installed-executable
+argument to opt into the pinned witness mode. Omitting it preserves the
+previous strict unimplemented-native boundary. The probe test output is
+asserted against exact expected methods, values, both class paths, the
+spectator-tag witness and the next actual unresolved field. No proprietary
+routine bytes, original package copies or private config data are committed.

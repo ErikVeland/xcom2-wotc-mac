@@ -61,7 +61,7 @@ struct DeclaredBaseline{
  std::vector<DeclaredField> fields;
  size_t cdoCount=0,tagCount=0,opaqueCount=0;
 };
-inline DeclaredBaseline inherited_baseline(const ScriptBindings& bindings,ScriptRef cls){
+inline DeclaredBaseline inherited_baseline(const ScriptBindings& bindings,ScriptRef cls,bool spectators=false){
  DeclaredBaseline result;std::set<ScriptRef,ScriptRefLess> seen;
  auto current=std::optional<ScriptRef>(cls);
  while(current){
@@ -69,7 +69,8 @@ inline DeclaredBaseline inherited_baseline(const ScriptBindings& bindings,Script
   result.lineage.push_back(*current);current=bindings.super(*current);
  }
  std::reverse(result.lineage.begin(),result.lineage.end());
- const std::pair<const char*,const char*> fields[]={{"MaxPlayers","IntProperty"},{"MaxPlayersAllowed","IntProperty"},{"bUsingArbitration","BoolProperty"}};
+ std::vector<std::pair<const char*,const char*>> fields={{"MaxPlayers","IntProperty"},{"MaxPlayersAllowed","IntProperty"},{"bUsingArbitration","BoolProperty"}};
+ if(spectators){fields.emplace_back("MaxSpectators","IntProperty");fields.emplace_back("MaxSpectatorsAllowed","IntProperty");}
  for(auto [name,kind]:fields){
   std::optional<ScriptRef> declaration;
   for(auto c:result.lineage)if(auto f=bindings.child(c,ExactName::ansi(name),kind)){require(!declaration,"ambiguous inherited field declaration");declaration=*f;}
@@ -119,7 +120,7 @@ inline StartupIniEvidence startup_ini_evidence(std::string identity,std::string_
   auto eq=line.find('=');if(eq==std::string_view::npos)continue;
   auto key=trim_ini(line.substr(0,eq)),value=trim_ini(line.substr(eq+1));
   bool relevant=section=="Engine.GameInfo"||section=="XComGame.XComGameInfo"||section=="XComGame.XComStartupGameInfo"||section=="XComGame.XComMainMenuGame"||section=="XComGame.XComMainMenuGameInfoNativeBase";
-  if((section=="Configuration"&&key=="BasedOn")||(relevant&&(key=="DefaultGame"||key=="MaxPlayers"||key=="MaxPlayersAllowed"||key=="bUsingArbitration")))
+  if((section=="Configuration"&&key=="BasedOn")||(relevant&&(key=="DefaultGame"||key=="MaxPlayers"||key=="MaxPlayersAllowed"||key=="bUsingArbitration"||key=="MaxSpectators"||key=="MaxSpectatorsAllowed")))
    require(result.selected.emplace(std::pair{section,std::string(key)},std::string(value)).second,"duplicate selected config key");
  }
  return result;
