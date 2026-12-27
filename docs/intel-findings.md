@@ -152,7 +152,7 @@ What is known about the hitches:
 
 - **During shots:** from 261 seconds on, frames over 100 ms added up to 2.9 seconds. Building new shaders and pipelines took 1.7 seconds in the same stretch, so it could explain up to about 60%.
 - **Earlier hitches:** building pipelines took almost no time around them, and little was read from disk. Their cause is unknown.
-- **Garbage collection:** the settings ask for it every 15 seconds. No regular hitch at that interval shows up, so it is not the main cause.
+- **Garbage collection:** the settings ask for it every 15 seconds. No regular hitch at that interval was found in this run. The eighth run, which timed it directly, found one.
 - **Remembering pipelines between runs:** of the pipelines first used in the mission, 291 of 370 were already known from run 05, and took 0.07 seconds in total. The other 79 took 1.1 seconds. Saving the list would not help much. Building first-time pipelines ahead of time would.
 
 `4 - Record a Mission` now logs every frame over 60 ms with the time spent building pipelines, compiling shaders, collecting garbage, reading files and waiting for the display. It also records where the game and render threads were during the frame. `6 - Even Pacing` holds each frame on screen for the same time, at 30 fps. Neither has run in the game yet.
@@ -171,7 +171,7 @@ What is known about the hitches:
 
 The game thread used only about a quarter of a core. So neither processor work nor graphics work alone sets the pace: the engine does one, then the other. Doing both at once should bring a frame down to roughly the longer of the two. The median graphics time was 18.8 ms, against a median frame of 33.3 ms.
 
-The new `overlap` part answers that one wait at once. Metal still limits how far the game can run ahead, because the layer has three images to draw into. The cost is up to about two frames of extra delay between input and picture. It has not run in the game yet.
+The new `overlap` part answers that one wait at once. Metal still limits how far the game can run ahead, because the layer has three images to draw into. The cost is up to about two frames of extra delay between input and picture. The eighth run below shows what happened.
 
 **What fills the slow frames.** Mission frames over 60 ms, 791 of them, 71.5 seconds in total:
 
@@ -186,3 +186,22 @@ The new `overlap` part answers that one wait at once. Metal still limits how far
 - **Garbage collection:** 11% of the samples where the game thread was awake in a slow frame. The timer for it did not start, because the engine already uses the callback the add-on wanted. It now looks for a free one.
 - **Repaired shader:** the light propagation fill now builds, and no draw was skipped.
 - **Loading:** 35.9 seconds for the save and 35.4 for the return to the Avenger, on a busy Mac. The `text` and `wait` parts ran without trouble but show no gain here.
+
+### Eighth run: the wait moved, and garbage collection does cause a regular hitch
+
+`record-02` (249 seconds, exit 0) was the first run of the `overlap` part. Erik saw about 25 fps whatever they did. The recording gives three reasons.
+
+**1. The wait moved.** The end-of-frame wait is gone, but the render thread now waits just as long at the start of the next frame, for last frame's visibility tests (`0x108f4cf`, through `0xc89bb0`).
+
+| Render thread, last 90 seconds, regular samples | Share |
+| --- | ---: |
+| Waiting for visibility tests | 73% |
+| Waiting at the end of the frame | 0% |
+
+So the first version of this fix gained nothing. Unreal has its own answer, made for two graphics chips drawing alternate frames. When `GNumActiveGPUs` (`0x32ffb68`) is above one, it skips the end-of-frame wait and keeps three frames of visibility tests, reading the oldest. Splitting textures between chips has a separate switch (`0x356c75c`), which stays off. The `overlap` part now sets that count to two at startup and no longer intercepts any call. Objects can become visible up to one frame later than before. This version has not run in the game yet.
+
+**2. The graphics chip has more work than in earlier idle scenes.** Its time per frame was steady at about 15 ms for the first 30 seconds in the mission, then rose to about 27 ms and mostly stayed there. The game draws at 3440 x 1440. At 27 ms, about 37 fps is the most any fix to the waiting can give. What causes the jump is unknown.
+
+**3. Garbage collection stops play every 15 seconds.** The repaired timer shows 120 to 204 ms at 134, 149, 164, 184, 200 and 216 seconds. The analysis of `fast-metal-06` above said that no regular hitch showed up, which was wrong. New test copies, except the control, now collect every 120 seconds (`TimeBetweenPurgingPendingKillObjects`). The cost is that unused objects stay in memory longer.
+
+One 217 ms frame spent 183 ms compiling shaders.

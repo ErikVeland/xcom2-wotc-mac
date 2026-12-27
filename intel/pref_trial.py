@@ -39,6 +39,8 @@ PLAY = ROOT / 'Play'  # the one copy that is reused, so progress in it is kept
 PLAY_ACCEL = ROOT / 'accel-play'  # a build that has finished missions without a crash
 PLAY_PARTS = ('alloc', 'find', 'loc', 'read', 'metal')
 ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'text', 'wait', 'overlap', 'metal', 'trace', 'shaders', 'watch')  # watch only records timings
+# Garbage collection stops play for 110 to 200 ms each time. Every 15 seconds is the stock setting.
+GC_STOCK, GC_LONGER = b'TimeBetweenPurgingPendingKillObjects=15\r\n', b'TimeBetweenPurgingPendingKillObjects=120\r\n'
 PARTS = ('Home', 'XCOM 2 WotC.app', 'XCOM2Data')
 MARKERS = {
     'saves_checked_s': re.compile(r'\[(\d+\.\d+)\].*OnlineEventMgr waited'),
@@ -49,6 +51,8 @@ MARKERS = {
 BACKGROUND = {'photolibraryd', 'photoanalysisd', 'cloudphotod', 'mediaanalysisd', 'mediaanalysisd-access', 'mdworker_shared',
               'suggestd', 'knowledgeconstructiond', 'triald'}
 IGNORED = {'WindowServer', 'ps'}
+MACOS = ('/System/', '/usr/libexec/', '/usr/sbin/')  # parts of macOS, which nobody should be asked to quit
+SETTLE = 60  # seconds to let them finish
 BUSY = 40  # percent of one core
 
 
@@ -79,16 +83,24 @@ def quiet_the_mac():
             print(f'Ending {name} ({cpu:.0f}% CPU)', flush=True)
             subprocess.run(['/bin/kill', str(pid)], check=False)
         time.sleep(5)
-    while left := busy_now():
+    deadline = time.monotonic() + SETTLE
+    while left := [(cpu, pid, describe(pid)) for pid, cpu, _ in busy_now()]:
+        if all(text.startswith(MACOS) for _, _, text in left):
+            if time.monotonic() > deadline:
+                print('Parts of macOS are still busy. Starting anyway.')
+                break
+            print('Waiting for macOS to finish: ' + ', '.join(sorted({Path(text.split()[0]).name for _, _, text in left if text})), flush=True)
+            time.sleep(10)
+            continue
         print('Still busy:')
-        for pid, cpu, _ in left:
-            print(f'  {cpu:.0f}% pid {pid}: {describe(pid)}')
+        for cpu, pid, text in left:
+            print(f'  {cpu:.0f}% pid {pid}: {text}')
         answer = input('Quit these, then press Return to check again. Type RUN to test anyway, or STOP: ').strip().upper()
         if answer == 'STOP':
             raise SystemExit('Stopped. The game was not started.')
         if answer == 'RUN':
             break
-    return left
+    return busy_now()
 
 
 def observe(proc, seen):
@@ -221,6 +233,12 @@ def save_crash_report(dest, since):
     return False
 
 
+def collect_less_often(ini):
+    if ini.count(GC_STOCK) != 1:
+        raise SystemExit('The garbage collection setting is not where it was.')
+    return ini.replace(GC_STOCK, GC_LONGER)
+
+
 def stage(variant, name):
     disk_floor()
     for path, want in ((EXE, EXPECTED), (INI, INI_HASH), (PREF, PREF_SHA), (MODS, MODHASH), (SAVE, SAVE_HASH)):
@@ -237,9 +255,14 @@ def stage(variant, name):
     data, edits = transform((dest / PREF).read_bytes(), variant)
     (dest / PREF).write_bytes(data)
     want = without_finder(verified)
-    want[str(PREF)] = {**want[str(PREF)], 'sha256': sha(dest / PREF)}
+    changed = [PREF]
+    if variant != 'control':
+        (dest / INI).write_bytes(collect_less_often((dest / INI).read_bytes()))
+        changed.append(INI)
+    for path in changed:
+        want[str(path)] = {**want[str(path)], 'sha256': sha(dest / path)}
     if without_finder(inventory(dest)) != want:
-        raise SystemExit('Clone differs by more than the intended preference.')
+        raise SystemExit('Clone differs by more than the intended settings.')
 
     canary = TRIAL / 'IsolationCanary'
     if not canary.exists():

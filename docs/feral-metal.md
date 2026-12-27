@@ -16,7 +16,7 @@ Each point is marked **run** (seen in the game), **code** (read from the executa
 | Fact | Support |
 | --- | --- |
 | The game thread prepares a frame and one render thread encodes nearly all of it. In a mission the game thread uses about a quarter of a core | Run |
-| The engine waits for the graphics chip at the end of every frame, at `0xc9e350`. This took 62% of the render thread's time in a mission | Run |
+| The engine waits for the graphics chip at the end of every frame, at `0xc9e350`. This took 62% of the render thread's time in a mission. With that wait removed, it waits as long for the previous frame's visibility tests, at `0x108f4cf` | Run |
 | Median graphics time in missions at 3440×1440 was 15.5 and 18.8 ms in two runs, and up to 36 ms in the heaviest 5 seconds of effects | Run |
 | The picture goes to a `CAMetalLayer` through `nextDrawable` and `presentDrawable:` | Run |
 | Encoding on extra threads exists (`MetalUseThreadedEncoding`) but is off by default | Code, untested |
