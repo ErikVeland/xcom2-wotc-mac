@@ -64,6 +64,34 @@ expected.update({
 "__ZN6UWorld10SpawnBrushEv":0x10006a180,
 "__ZN6UModelC1EP6ABrushj":0x1002fa410,
 "__ZN6ULevel13SortActorListEv":0x1000787c0})
+ranges.update({
+"b69b84:b69b9f":"09f2f97034487da14b1c33d0b317cb7739ef527e9b9ba2aa7ddbc35c5191cee6",
+"b6a538:b6a5bb":"216410eaec7f1f0b4671553e5d57dd9bf411b47f100cc6beff8620c4ac02135e",
+"b6a80f:b6a829":"8f6dc0a4defcc7fb18e8a2291ab79af54e9608312e2a196ed6497a60e27b0bfc",
+"11b36c7:11b36fd":"20dca0dbcdee2a2e6d2900fc63532c73de55932efdc99aab28b605916912c36c",
+"11b373e:11b3750":"c6386e4a968a432da0feb813ad840cb4229c112f0ed817031ed31d6fff34ba1f",
+"11b93e0:11b9409":"fd6f8d001475039c9678325d67aae2f6f83cb012a0c72f42ddfe77c89da1a54e",
+"6a180:6a210":"9d86d2c4395f2736c3ec4972fc7b52c8174da8a380c293ec5fac9a0f0457043e",
+"2f8e30:2f8f00":"02260816488363ae00749505a4bf65311194074123d2e15f4c0fbe9d97010c48",
+"2f6e40:2f6e70":"14852d9c20b46095891e1083724b4e75904ac90900f9a461b959ce407b3c09e9",
+"b8deb0:b8e1b0":"e600de4ac993dcb08053733af2bce0ff8c0ff478c80656aaa442d7489fa82fb1"})
+expected.update({
+"__ZN11ULinkerLoad12CreateExportEi":0x100b68f80,
+"__ZN11ULinkerLoad13IndexToObjectEi":0x100b8deb0,
+"__ZN11ULinkerLoad7PreloadEP7UObject":0x100b8e700,
+"__ZN6UModel27GetPrivateStaticClassUModelEPKDs":0x1002f8e30,
+"__ZN6UModel9SerializeER8FArchive":0x1002f6e40,
+"__ZN6UModel18PrivateStaticClassE":0x103564cc8,
+"__ZTV18UComponentProperty":0x10322e7a8,
+"__ZTV15UObjectProperty":0x10322e408,
+"__ZTI18UComponentProperty":0x10322eb30,
+"__ZTI15UObjectProperty":0x10322e790,
+"__ZNK15UObjectProperty13SerializeItemER8FArchivePviS2_":0x1011b9370,
+"__ZN9UProperty9SerializeER8FArchive":0x1011b3520,
+"__ZN15UObjectProperty9SerializeER8FArchive":0x1011b93e0,
+"__ZN6ABrush27GetPrivateStaticClassABrushEPKDs":0x100ec3870,
+"__ZN6ABrush18PrivateStaticClassE":0x1036423b0,
+"__ZN6ABrush34InitializePrivateStaticClassABrushEv":0x100ec3960})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -139,4 +167,11 @@ with open(binary,"rb") as f:
   0x96ab8e:"__ZN6ULevel13SortActorListEv",
   0x974c11:"__ZN6UWorld10SpawnActorEP6UClass5FNameRK13Feral_FVectorRK8FRotatorP6AActorjjSA_P5APawnjP6ULevel5ETeam"}.items():assert call(callsite)==expected[symbol]
  assert 0x100606bce+struct.unpack_from("<i",m,0x606bca)[0]==expected["_GWorld"]
- print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/Spawn ranges; verified LoadMap -> TheWorld -> GWorld -> Init -> SetGameInfo dependency")
+ assert struct.unpack_from("<Q",m,0x322eb30+16)[0]==expected["__ZTI15UObjectProperty"]
+ assert all(struct.unpack_from("<Q",m,v-0x100000000+92*8)[0]==expected["__ZNK15UObjectProperty13SerializeItemER8FArchivePviS2_"] for v in (expected["__ZTV18UComponentProperty"],expected["__ZTV15UObjectProperty"]))
+ assert call(0xb69b8f)==expected["__ZN11ULinkerLoad13IndexToObjectEi"]
+ assert call(0xb6a596)==expected["__ZN6UClass16GetDefaultObjectEj"] and call(0xb6a81a)==expected["__ZN7UObject21StaticConstructObjectEP6UClassPS_5FNameyS2_P13FOutputDeviceS2_P22FObjectInstancingGraph"]
+ assert call(0x6a1a4)==expected["__ZN6ABrush27GetPrivateStaticClassABrushEPKDs"] and call(0x6a1ac)==expected["__ZN6ABrush34InitializePrivateStaticClassABrushEv"]
+ assert 0x10006a195+struct.unpack_from("<i",m,0x6a191)[0]==expected["__ZN6ABrush18PrivateStaticClassE"]
+ assert call(0x6a1fd)==expected["__ZN6UWorld10SpawnActorEP6UClass5FNameRK13Feral_FVectorRK8FRotatorP6AActorjjSA_P5APawnjP6ULevel5ETeam"]
+ print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")
