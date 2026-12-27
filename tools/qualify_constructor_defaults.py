@@ -117,6 +117,20 @@ ranges.update({
 "6eb4a0:6eb65c":"a1eac8d766a6e196a29350351b58f8da8582100b526a959f1efb8fd13662dbb0",
 "694150:69430c":"c30ffd37e9439dca920017d82dd7f1def7f7522926c4fb9dc02f1cbd4f6afbfa",
 "691ea0:6921f6":"cacb2fa06e567bdc1218ae54459bc06d25c0f20ecb90ca4077e2d3c93621fa9d"})
+expected.update({
+ "__ZN12UShaderCache9SerializeER8FArchive":0x1004ea380,
+ "__ZN18FMaterialShaderMap9SerializeER8FArchive":0x1009c2260,
+ "__ZN7FShader9SerializeER8FArchive":0x1004fbe00
+})
+ranges.update({
+"4ea380:4ea66c":"bda1acabff43dfcf79d419caf7cf9d34c3e8f6f1cf1ed6e9263b2ca8a775b7c5",
+"4eaa35:4eac22":"a0d90668b3610336fe4897338df1d9193ea6bd4868213495c61dee2a8205943a",
+"4fbe00:4fc080":"38671d66ea35b731f067b01e49961bccd93bf720484466e12eefe7975aadb42d",
+"9c2260:9c23a0":"9c16ac883599abea0e68ca2c40ebb55005308c5e818996b991189854aa16ce77",
+"510290:510520":"26364a032313c3f9087f3de3895b406e10550c1056d1fc08723a4335ce72c7ac",
+"50ffe0:510290":"9f125fb13cc0da901f3a894dcb6f5159b8b93d5cbef24b31117c5c1ff4944c99",
+"510520:510900":"ecb23bcf3b282fffeea39bd086201cc114ff3a7f94e19f2cd9f3ff124d18ef66",
+"510900:510ba0":"ec39a930ff92b6edf854c9e037071e9d979a6cef5b8a8123c671bf6155295a69"})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -217,4 +231,6 @@ with open(binary,"rb") as f:
  assert call(0x69a07a)==0x10069b0d0 and call(0x69b2e4)==expected["__ZN15FStaticLODModel9SerializeER8FArchiveP7UObjecti"]
  assert call(0x6952bc)==0x100695120 and call(0x695cfd)==0x1006eb4a0
  assert call(0x6955f7)==expected["__ZlsR8FArchiveR25FSkeletalMeshVertexBuffer"]
+ assert call(0x4ea585)==expected["__ZN18FMaterialShaderMap9SerializeER8FArchive"]
+ assert call(0x4eabe2)==0x100510290 and call(0x4eabed)==0x10050ffe0 and call(0x4eac03)==0x100510520 and call(0x4eac1d)==0x100510900
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")
