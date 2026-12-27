@@ -4,7 +4,7 @@ frontend metadata headers. Never selects a winner or exports payloads."""
 import collections,hashlib,pathlib,struct,subprocess,sys
 from qualify_chunk_map import oracle
 from qualify_cross_package import ansi,metadata,import_path,export_paths,PACKAGE,CLASS
-root,reader,decoder,receipt=map(pathlib.Path,sys.argv[1:])
+root,reader,decoder,receipt=map(pathlib.Path,sys.argv[1:5]);mixed="--mixed" in sys.argv[5:]
 known={"core":"Core","engine":"Engine","xcomgame":"XComGame","gfxui":"GFxUI","gameframework":"GameFramework","ipdrv":"IpDrv","onlinesubsystemsteamworks":"OnlineSubsystemSteamworks"}
 profile='(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read* (subpath "/Users/veland") (subpath "/Volumes/Media") (subpath "/Volumes/Games/SteamLibrary"))'
 def decode(b,n):
@@ -67,10 +67,25 @@ def exp_cls(i,ref):
  if not outer and aliases[i]:return aliases[i],name
  if outer>0 and is_package(im,e,outer):return e[outer][1],name
  return None
+def mixed_path(im,e,r):
+ reverse=[]
+ while r<0:
+  outer,name,cls=im[r];reverse.append(name);r=outer
+  assert len(reverse)<=len(im)
+ if r==0:return None
+ depth=0
+ while r>0:
+  outer,name,cls=e[r];reverse.append(name);depth+=1
+  assert depth<=len(e) and depth<=129
+  if outer==0:return tuple(reversed(reverse)) if is_package(im,e,r) else None
+  r=outer
+ return None
+mixed_results=collections.Counter()
 expected=[]
 for i,(im,e) in enumerate(tables):
  for r,(_,_,wanted) in im.items():
-  p=import_path(im,r);candidates=[]
+  p=import_path(im,r);was_unsupported=p is None;candidates=[]
+  if mixed and was_unsupported:p=mixed_path(im,e,r)
   if p is None:kind=1
   elif len(p)==1:kind=0
   elif p[0] not in roots:kind=2
@@ -82,7 +97,8 @@ for i,(im,e) in enumerate(tables):
     for ref in current:
      actual=exp_cls(target,ref);candidates.append((target,anchor,ref,2 if actual is None else 0 if actual==wanted else 1));kind=4
   expected.append((i,-r,kind,tuple(candidates)))
-q=subprocess.run([str(reader)],input=frame,capture_output=True,timeout=60);assert q.returncode==0,q.stderr.decode()
+  if was_unsupported:mixed_results[(kind,len(candidates)>1)]+=1
+q=subprocess.run([str(reader)]+(["--mixed"] if mixed else []),input=frame,capture_output=True,timeout=60);assert q.returncode==0,q.stderr.decode()
 actual=[]
 for line in q.stdout.decode().splitlines():
  i,r,k,*c=line.split();actual.append((int(i),int(r),int(k),tuple(tuple(map(int,s.split(":"))) for s in c)))
@@ -104,4 +120,5 @@ for i,r,k,c in actual:
 for name,count in per.items():print(name,dict(sorted(count.items())))
 print("all",len(actual),dict(sorted(results.items())))
 print("unsupported outer reasons",dict(sorted(unsupported.items())))
+print("previously unsupported outcome",dict(sorted(mixed_results.items())))
 print("ordered owner candidate SHA256",hashlib.sha256(q.stdout).hexdigest())

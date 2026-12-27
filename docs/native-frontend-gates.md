@@ -193,3 +193,22 @@ resolution, native binding, call frames, state transition runtime, or genuine
 menu UI execution. Next gate: qualify called superclass/methods and build
 bounded VM semantics plus real UObject state transitions, preserving native
 service boundaries rather than substituting a menu mock.
+
+## Mixed positive-export outer candidate profile
+Native resolver has an explicit opt-in profile for the previously refused
+positive-export outer chains: the local serialized positive chain must reach
+a verified top-level Core.Package export, preserving names and instance
+numbers. No negative continuation, unqualified root, cycle, or excessive
+depth is accepted. The physical local outer is evidence of the logical
+namespace, not evidence of proprietary engine import precedence.
+
+All 2,232 previously unsupported actual imports in the 37 qualified package
+set meet this structural namespace profile. 1,385 acquire candidate paths
+(15 competing) while 847 lack exact child paths. All 7,508 imports: 6,249
+candidate paths (4,403 unique exact-class, 89 competing, 1,757 unverified
+class-only), 1,074 no-path, 185 root declarations; no structurally unsupported
+outer chains. Independent Python vs ARM64 and Rosetta identical complete
+ordered candidate SHA256 2429a8f0c2ff89d1d811b0aa029622a2886cd32d17c26ee56abcbcf481bc3eb4.
+The synthetic fixture distinguishes qualified positive package root, another
+unproven positive export outer that must still be refused, and two competing
+physical package owners. No selected winners or real linker behavior claimed.
