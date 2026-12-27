@@ -1,11 +1,13 @@
 """Offline tests for the preference trials. No game files needed: python3 -B -m unittest test_pref_trial"""
 import json
+import shutil
 import sqlite3
 import tempfile
 import time
 import unittest
 from hashlib import sha256
 from pathlib import Path
+from unittest import mock
 
 import pref_trial
 from pref_transform import D3D, SETUP, VARIANTS, transform, values
@@ -48,6 +50,35 @@ class Accelerator(unittest.TestCase):
         self.assertTrue(out['accel_last'].endswith('malloc=9'))
         self.assertEqual(len(out['accel_skipped_parts']), 1)
         self.assertEqual(out['slow_frames'], {'count': 2, 'total_ms': 300, 'gc_ms': 90})
+
+
+class Play(unittest.TestCase):
+    def test_keeps_progress_and_backs_up_saves(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root, made = Path(tmp), []
+
+            def stage(variant, name):
+                made.append(variant)
+                saves = root / 'play-01' / pref_trial.DATA / 'SaveData'
+                saves.mkdir(parents=True)
+                (saves / 'save_1').write_text('old')
+                return root / 'play-01'
+
+            def run(command, **_):
+                if command[0] == '/bin/cp':
+                    shutil.copytree(command[2], command[3])
+                return mock.Mock(returncode=0)
+
+            play = root / 'Play'
+            with mock.patch.multiple(pref_trial, PLAY=play, stage=stage, sha=lambda _: pref_trial.EXPECTED, check_quiescent=lambda: None,
+                                     quiet_the_mac=lambda: [], prepare=lambda *_: ({}, ['game'])), \
+                    mock.patch.object(pref_trial.subprocess, 'run', run), \
+                    mock.patch.object(pref_trial.time, 'strftime', side_effect=['1', '2']), mock.patch('builtins.print'):
+                pref_trial.play()
+                (play / pref_trial.DATA / 'SaveData/save_1').write_text('new')
+                pref_trial.play()
+            self.assertEqual(made, ['metal'])
+            self.assertEqual([(play / 'SaveBackups' / n / 'save_1').read_text() for n in '12'], ['old', 'new'])
 
 
 class Transform(unittest.TestCase):

@@ -8,6 +8,7 @@ The installed game, its saves and the older profiles are read-only to the launch
   pref_trial.py VARIANT --preflight  clone and verify only
   pref_trial.py VARIANT --accel PARTS --name NAME
                                      also insert accel.dylib with those parts (see accel/accel.c)
+  pref_trial.py --play               play in a lasting copy, with the last build that proved itself
   pref_trial.py --capture            attach a 30 second Instruments trace to the running trial
   pref_trial.py --report             table of all finished runs
 """
@@ -34,6 +35,9 @@ RENDER = ROOT.parent / 'IntelRenderLaunch-20261227'
 EXPECTED = '660f902509cb9ea8b2fe14b3b843ac8b46b59836828a139747016ea6d0b8a769'
 MODHASH = '73a1a881987978c2d36fd3a3fc25ab8dabde52a91f17f60e86e05858074eaefe'
 ACCEL = ROOT / 'accel'
+PLAY = ROOT / 'Play'  # the one copy that is reused, so progress in it is kept
+PLAY_ACCEL = ROOT / 'accel-play'  # a build that has finished missions without a crash
+PLAY_PARTS = ('alloc', 'find', 'loc', 'read', 'metal')
 ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'text', 'wait', 'metal', 'trace', 'watch')  # watch only records timings
 PARTS = ('Home', 'XCOM 2 WotC.app', 'XCOM2Data')
 MARKERS = {
@@ -168,15 +172,16 @@ def next_run(variant):
     return TRIAL / f'{variant}-{max(taken, default=0) + 1:02d}'
 
 
-def add_accelerator(dest):
+def add_accelerator(dest, source):
     """Copy the add-on into the run and sign it there. The build receipt pins the exact bytes."""
-    receipt = json.loads((ACCEL / 'receipt.json').read_text())
+    receipt = json.loads((source / 'receipt.json').read_text())
     folder = dest / 'Accel'
-    folder.mkdir(mode=0o700)
+    folder.mkdir(mode=0o700, exist_ok=True)
     for name, want in receipt.items():
-        if sha(ACCEL / name) != want:
+        if sha(source / name) != want:
             raise SystemExit(f'{name} does not match its build receipt.')
-        shutil.copyfile(ACCEL / name, folder / name)
+        (folder / name).unlink(missing_ok=True)  # macOS kills a signed file that was overwritten in place
+        shutil.copyfile(source / name, folder / name)
         (folder / name).chmod(0o700)
         subprocess.run(['/usr/bin/codesign', '--force', '--sign', '-', str(folder / name)], check=True)
     return folder
@@ -239,7 +244,7 @@ def stage(variant, name):
     canary = TRIAL / 'IsolationCanary'
     if not canary.exists():
         canary.write_text('protected\n')
-    denied = [OLD, RENDER, ROOT / 'source', canary] + [p for p in TRIAL.iterdir() if p.is_dir() and p != dest]
+    denied = [OLD, RENDER, ROOT / 'source', PLAY, canary] + [p for p in TRIAL.iterdir() if p.is_dir() and p != dest]
     sandbox = dest / 'sandbox.sb'
     sandbox.write_text((OLD / 'StringScanControl.sb').read_text()
                        + '\n(deny file-write*\n' + ''.join(f'  (subpath "{p}")\n' for p in denied) + ')\n')
@@ -271,12 +276,9 @@ def pipelines(dest):
         con.close()
 
 
-def launch(dest, variant, hud, preflight, accel=(), fps=0):
-    # Imported here because the module reads macOS-only receipts at import time.
-    from run_trial import ORIGINAL, ORIGINAL_SAVE, PREFLIGHT, R
-    originals = lambda: sha(ORIGINAL) == R['source_game_sha256'] and sha(ORIGINAL_SAVE) == SAVE_HASH
-    if not originals():
-        raise SystemExit('The installed game or original save is not the expected version.')
+def prepare(dest, hud, accel, fps, source=ACCEL):
+    """Environment and command for a sandboxed launch, after proving that the sandbox holds and the add-on's tests pass."""
+    from run_trial import PREFLIGHT  # reads macOS-only receipts at import time
     env = {k: v for k, v in os.environ.items() if not k.startswith(('DYLD_', 'MTL_'))}
     env.update(HOME=str(dest / 'Home'), CFFIXED_USER_HOME=str(dest / 'Home'), TMPDIR=str(dest / 'Tmp') + '/')
     if hud:
@@ -285,11 +287,44 @@ def launch(dest, variant, hud, preflight, accel=(), fps=0):
     subprocess.run(box + ['/usr/bin/python3', '-B', '-c', PREFLIGHT, str(TRIAL / 'IsolationCanary')], env=env, check=True)
     command = [str(dest / EXE)]
     if accel:
-        folder = add_accelerator(dest)
+        folder = add_accelerator(dest, source)
         subprocess.run(box + [str(folder / 'accel-test')], env=env, check=True, timeout=300)
         # env is needed because macOS strips DYLD_ variables when it starts sandbox-exec itself.
         command = ['/usr/bin/env', f'DYLD_INSERT_LIBRARIES={folder / "accel.dylib"}', f'X2A={",".join(accel)}',
                    f'X2A_DIR={folder}', f'X2A_FPS={fps}'] + command
+    return env, box + command
+
+
+def play():
+    """Start the lasting copy. The first time, make it from the control profile. Saves are backed up before every start."""
+    if not PLAY.exists():
+        print('Making your copy. This happens once.', flush=True)
+        stage('metal', 'play').rename(PLAY)
+    if sha(PLAY / EXE) != EXPECTED:
+        raise SystemExit('The game in the Play folder is not the expected build.')
+    stamp = time.strftime('%Y%m%d-%H%M%S')
+    backup = PLAY / 'SaveBackups' / stamp
+    backup.parent.mkdir(mode=0o700, exist_ok=True)
+    subprocess.run(['/bin/cp', '-cRP', str(PLAY / DATA / 'SaveData'), str(backup)], check=True)
+    env, command = prepare(PLAY, False, PLAY_PARTS, 0, PLAY_ACCEL)
+    check_quiescent()
+    quiet_the_mac()
+    print('LAUNCH', flush=True)
+    began = time.time()
+    with (PLAY / f'game-{stamp}.log').open('xb') as log:
+        status = subprocess.run(command, env=env, cwd=str(PLAY), stdout=log, stderr=subprocess.STDOUT).returncode
+    if status:
+        save_crash_report(PLAY, began)
+    print(f'The game closed with status {status}. Your saves from before this session are in {backup}')
+
+
+def launch(dest, variant, hud, preflight, accel=(), fps=0):
+    # Imported here because the module reads macOS-only receipts at import time.
+    from run_trial import ORIGINAL, ORIGINAL_SAVE, R
+    originals = lambda: sha(ORIGINAL) == R['source_game_sha256'] and sha(ORIGINAL_SAVE) == SAVE_HASH
+    if not originals():
+        raise SystemExit('The installed game or original save is not the expected version.')
+    env, command = prepare(dest, hud, accel, fps)
     if preflight:
         print('Preflight passed. The game was not started.')
         return
@@ -299,7 +334,7 @@ def launch(dest, variant, hud, preflight, accel=(), fps=0):
     print('LAUNCH', started, flush=True)
     clock, wall = time.monotonic(), time.time()
     with (dest / 'game.log').open('xb') as log:
-        proc = subprocess.Popen(box + command, env=env, cwd=str(dest), stdout=log, stderr=subprocess.STDOUT)
+        proc = subprocess.Popen(command, env=env, cwd=str(dest), stdout=log, stderr=subprocess.STDOUT)
         (dest / 'running.json').write_text(json.dumps({'pid': proc.pid}))
         busy_during = {}
         threading.Thread(target=observe, args=(proc, busy_during), daemon=True).start()
@@ -358,6 +393,7 @@ def main():
     p.add_argument('--accel', default='', help='comma-separated: ' + ', '.join(ACCEL_PARTS))
     p.add_argument('--fps', type=int, default=0, help='hold Metal frames to this even pace; needs the metal part')
     p.add_argument('--name', help='run folder name, defaults to the variant')
+    p.add_argument('--play', action='store_true')
     p.add_argument('--capture', action='store_true')
     p.add_argument('--report', action='store_true')
     a = p.parse_args()
@@ -365,17 +401,19 @@ def main():
         return report()
     if a.capture:
         return capture()
-    if not a.variant:
+    if not a.variant and not a.play:
         p.error('choose a variant')
     accel = [x for x in a.accel.split(',') if x]
     if not set(accel) <= set(ACCEL_PARTS):
         p.error('unknown accelerator part')
-    name = a.name or a.variant
+    name = a.name or a.variant or 'play'
     if not re.fullmatch(r'[a-z][a-z-]*', name):
         p.error('run names use lowercase letters and dashes')
     check_quiescent()
     with (OLD / 'benchmark.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if a.play:
+            return play()
         print(f'Preparing a fresh isolated copy for "{name}". Please wait for LAUNCH.', flush=True)
         dest = stage(a.variant, name)
         launch(dest, a.variant, a.hud, a.preflight, accel, a.fps)

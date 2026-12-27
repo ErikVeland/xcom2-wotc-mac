@@ -23,6 +23,8 @@ There is nothing here to install yet. Everything is tested on one machine, an M4
 
 [Intel findings](docs/intel-findings.md) has the evidence, including what did not work.
 
+The build the tester plays on is `intel/launchers/0 - Play.command`. It keeps one lasting copy with its own saves, and uses only add-on parts that have finished missions without a crash.
+
 ## Layout
 
 - `intel/`: trials, launchers and the load-time add-on for the Intel game.
