@@ -182,7 +182,7 @@ The new `overlap` part answers that one wait at once. Metal still limits how far
 | Building shaders or pipelines | 21% |
 | Waiting for the graphics chip | 16% |
 
-- **Freezes of 0.4 to 1 second in play:** at least five had one cause. Each frame, the game thread asks the main macOS thread where the window is (`0xfd70b0`), and waits when that thread is busy. The recorder now watches the main thread too, to find out why.
+- **Freezes of 0.6 to 1 second in play:** at least four had one cause. Each frame, the game thread asks the main macOS thread where the window is (`0xfd70b0`), and waits when that thread is busy. The recorder now watches the main thread too, to find out why.
 - **Garbage collection:** 11% of the samples where the game thread was awake in a slow frame. The timer for it did not start, because the engine already uses the callback the add-on wanted. It now looks for a free one.
 - **Repaired shader:** the light propagation fill now builds, and no draw was skipped.
 - **Loading:** 35.9 seconds for the save and 35.4 for the return to the Avenger, on a busy Mac. The `text` and `wait` parts ran without trouble but show no gain here.
