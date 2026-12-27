@@ -806,3 +806,80 @@ native tails (347 instances), nested structs and resource bindings,
 UModel construction/serialization, instance graph and scene creation
 still require authentic implementation and verification. No genuine
 menu has been rendered.
+
+### Actual native UModel and visible StaticMesh geometry
+
+Original native C++ now independently reconstructs actual startup BSP
+and directly bound visible static-mesh render buffers, not synthetic
+objects. The original UModel::Serialize and GetNodeBoundingBox
+(0x100300fb0) instruction evidence pins bulk vector/point stride12,
+BSP-node stride64, node first-vertex +0x10/count +0x36 and FVert stride24
+(first i32 point-table index). The native parser checks class, exact
+self/surface owner, bulk widths/counts, surface extent, point and
+vertex-pool ranges; constructs real source-point polygons, per-node
+AABBs and triangulated indices. Corrupted source width/point index is
+refused. The 60-byte serialized surface records and remaining 956
+native-tail bytes are not interpreted as materials/physics.
+
+ARM64/Rosetta exact independently reproduced UModel results:
+- XComShell: 3 models, 25 points, 10 polygons, 20 triangles,
+  396 opaque tail bytes. Witness
+  e351ef4c46e763e98025bb00f8061476bd7ce11b71682c2c8b01c8fec51ce8eb.
+- XPACK_Shell_Intro: 4 models, 33 points, 16 polygons, 32 triangles,
+  560 opaque tail bytes. Witness
+  76497935fcd0396a5dd533d58e0bb3c205fe6ddc144521befabd9cc424f3fa6e.
+
+The actual level-level UModel is empty in both maps. Five nonempty
+brush/volume models bind precisely to their previously identified
+BrushComponent owner. These are mainly invisible collision/volume
+geometry, not a substitute for the visible scene.
+
+The directly referenced local StaticMesh resource path is also
+executable. It sequentially resolves installed tagged BodySetup and
+collision/lightmap fields, actual bounds and owner reference, compact
+collision arrays width6/8, native version18 single-LOD envelope,
+and 53-byte material section records, then retains exact position
+stride12, packed tangent/UV, optional RGBA colour and uint16 index bytes.
+No signature scanning: the position start is derived through the actual
+serialized material sections and matches all 60 referenced local mesh
+resources. It checks finite positions against real serialized bounds,
+material positive/import identity, exact section first/count/index
+bounds and complete triangle index range; unsupported profile or corrupt
+position width/triangle index refuses. The collision payload and
+post-index tail are not executable physics or fully qualified native
+resource objects.
+
+Original binary witness pins 56 dyld trie exports and 56 ranges,
+including UStaticMesh::Serialize -> native LOD array helper at
+0x1006d9050 -> FStaticMeshRenderData::Serialize at 0x1006d6f50 ->
+FPositionVertexBuffer::Serialize, FStaticMeshVertexBuffer::Serialize,
+FColorVertexBuffer::Serialize and FRawStaticIndexBuffer::Serialize.
+The native section-array helper at 0x1006d76f0 invokes actual section
+serializer 0x100711920. No installed executable altered or run.
+
+ARM64/Rosetta parity against an independent Python oracle (exact byte
+fingerprints of each position, tangent/UV, colour, index and opaque tail
+buffer and each actual section/ref identity):
+- XComShell: 19 StaticMesh resources, 18,145 positions, 14,950 triangles,
+  23 material sections, 32 local component bindings, 6 unresolved
+  external mesh instances, 1,672 opaque tail bytes. Witness
+  ffc4bdf631562e5509de268ec8c1d8bc0a97b16a6448f887fc56eb77b6d9e845.
+- XPACK_Shell_Intro: 41 StaticMesh resources, 44,133 positions, 44,849
+  triangles, 50 material sections, 62 local component bindings, zero
+  external StaticMesh references in this subset, 3,608 opaque tail
+  bytes. Witness
+  a8bb56261374c609458c8bef9470f4c3a7c712ec90a2573075d7617a77f4357d.
+
+Reproduce by compiling C++20 tests/wotc_model_geometry_actual.cpp and
+tests/wotc_static_mesh_actual.cpp for the desired architecture and using
+tools/inspect_model_geometry.py and tools/inspect_static_mesh.py with
+the cooked root, private decoder and probe. Validate native call path
+with tools/qualify_constructor_defaults.py and pinned installed executable.
+
+Native scene still requires actual world-space component transforms,
+visibility, materials/textures, animation/skinning, all transitive
+resources, native object instancing and scene/renderer submission.
+Resources not in the direct StaticMesh subset, imported mesh resources,
+nested structures and all unqualified native tails remain unresolved.
+The 62,278 positions and 59,799 triangles are real retained visible
+asset geometry, not a rendered or playable game/menu.
