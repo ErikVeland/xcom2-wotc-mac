@@ -17,10 +17,10 @@ struct OriginalVertexProgram{
  std::vector<VertexInstruction>instructions;
  std::map<std::pair<uint32_t,uint32_t>,uint32_t> constantReads;
 };
-inline VertexOperand dx_vertex_operand(std::span<const uint32_t> words,size_t&p,bool dest){
+inline VertexOperand dx_vertex_operand(std::span<const uint32_t> words,size_t&p,bool dest,bool pixel=false){
  require(p<words.size(),"DXBC operand truncated");auto raw=words[p++];VertexOperand x;x.type=(raw>>12)&255;auto n=raw&3,mode=(raw>>2)&3,dims=(raw>>20)&3;
  require(n==2||(!dest&&n==1),"DXBC unsupported operand component count");
- if(raw>>31){require(!dest&&p<words.size(),"DXBC extended operand truncated");auto e=words[p++];require((e&63)==1&&(e>>31)==0&&(e&~0x3fc1u)==0,"DXBC unsupported extended operand");x.modifier=(e>>6)&255;require(x.modifier==1,"DXBC unsupported operand modifier");}
+ if(raw>>31){require(!dest&&p<words.size(),"DXBC extended operand truncated");auto e=words[p++];require((e&63)==1&&(e>>31)==0&&(e&~0x3fc1u)==0,"DXBC unsupported extended operand");x.modifier=(e>>6)&255;require(x.modifier==1||(pixel&&x.modifier==2),"DXBC unsupported operand modifier");}
  if(x.type==4){require(!dest&&dims==0&&mode==0&&x.modifier==0,"DXBC unsupported immediate");size_t count=n==1?1:4;require(p+count<=words.size(),"DXBC immediate extent");for(size_t i=0;i<count;++i)x.immediate[i]=words[p++];if(count==1)x.immediate.fill(x.immediate[0]);return x;}
  require(n==2,"DXBC register component profile");
  if(dest){require(mode==0,"DXBC destination mask mode");x.mask=(raw>>4)&15;require(x.mask!=0,"DXBC zero destination mask");}
@@ -29,7 +29,7 @@ inline VertexOperand dx_vertex_operand(std::span<const uint32_t> words,size_t&p,
  else throw std::invalid_argument("DXBC unsupported source component selection");
  require((raw&0x7fc00000u)==0,"DXBC unsupported relative register addressing");
  if(x.type==8){require(!dest&&dims==2&&p+2<=words.size(),"DXBC constant operand index");x.index=words[p++];x.row=words[p++];}
- else {require((x.type==0||x.type==1||x.type==2)&&dims==1&&p<words.size(),"DXBC unsupported register type/index");x.index=words[p++];}
+ else {require((x.type==0||x.type==1||x.type==2||(pixel&&x.type==7))&&dims==1&&p<words.size(),"DXBC unsupported register type/index");x.index=words[p++];}
  return x;
 }
 inline OriginalVertexProgram translate_vertex_tokens(const DXProgram&program){

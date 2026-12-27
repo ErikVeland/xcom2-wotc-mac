@@ -1235,3 +1235,51 @@ filter for World and WorldNormalMap; original GetSamplerFilter consults
 LOD group when texture filter is nonzero and clamps it to global limit.
 The runtime sampler policy, native BC5 format mapping and true mip chain
 state are still separate gates. No shader output was fabricated.
+
+### Original RSM reflectance fragment executing on native Metal
+
+The exact original selected FRSMPixelShader bytecode is now decoded
+and translated instruction-by-instruction to Metal, including the
+original arithmetic, swizzles/masks, absolute/negated operands,
+comparison/move-conditional bit semantics, saturation and three
+zero-bias source texture samples. Unsupported opcodes/registers
+fail closed; an original-token mutation was rejected.
+
+The selected actual material's original EmsOpc BC5 fallback and
+local Diffuse/Masks textures provide **all 31 original BC mip
+levels**. The original D3D11 constructor sets PF_BC5 specifically
+to DXGI format 83 (BC5_UNORM); the texture is not incorrectly
+treated as sRGB just because its UObject SRGB flag is true.
+Native Metal uses the matching BC5_RGUnorm format. Independent
+texture class enum/CDO, source tags and installed desktop
+SystemSettings verify declared TA_Wrap, TF_Linear, anisotropic
+min/mag (max 4), point mip filter. This is a declared baseline
+diagnostic context, not a claim of observed live quality settings.
+Original source mip bytes and each independent decoded payload
+are fingerprinted and matched.
+
+Actual original source vertex shader supplies verified COLOR0 and
+TEXCOORD0 varyings; the original RSM pixel shader executes on
+Apple M4 Pro at all used original constant registers. Compute test
+uses explicit top resident mip (zero bias fixture); fragment draw
+uses original implicit derivative sampling with bias 0, all mips
+resident. Independent Python source BC decoder and original-token
+interpreter compare all 52 actual source vertex-input probes:
+* independent BC texture sampling max abs 0.002714;
+* original-token arithmetic vs GPU samples max abs 1e-9;
+* end-to-end independent source BC/pixel max abs 0.0004941.
+* 21 original arithmetic/sample instructions, 10 source mesh
+  instances, 32 actual triangles; authored camera view 20,744
+  pixels, alternate inspection view 18,884 pixels. Actual one-frame
+  GPU receipts 0.738ms and 0.027ms. Not a full-game benchmark.
+
+The two private PNGs show dark actual floor reflectance and original
+texture details. This is **RSM reflectance diagnostic, not the lit
+base-pass shader, actual RSM shadow-light camera, or a game menu**.
+Next gate: original five-render-target base-pass shader with actual
+lighting/global context; native scene activation, actor state,
+animation and Scaleform UI remain unresolved. Original files and
+game process untouched. 112 exact original binary exports and
+130 pinned ranges. Reproduce with native ARM64
+tests/wotc_dx_rsm_actual.mm and tools/inspect_dx_rsm.py, using
+the original local package/TFC data and existing private decoder.
