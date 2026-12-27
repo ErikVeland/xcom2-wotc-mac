@@ -102,16 +102,6 @@ static void *hook_realloc(void *self, void *p, uint32_t size, uint32_t align) {
     return fresh;
 }
 
-// The engine and the system allocator used to be the same heap, so tolerate memory crossing over.
-static void import_free(void *p) {
-    if (p && ours(p)) mi_free(p);
-    else free(p);
-}
-static void *import_realloc(void *p, size_t size) {
-    return p && ours(p) ? mi_realloc(p, size) : realloc(p, size);
-}
-static size_t import_malloc_size(const void *p) { return p && ours(p) ? mi_usable_size(p) : malloc_size(p); }
-
 // ---------------------------------------------------------------- shared file manager entries
 #define V_FINDFILES 0x30c3610
 #define V_FILESIZE 0x30c3670
@@ -483,9 +473,7 @@ __attribute__((constructor)) static void start(void) {
     note("parts requested: %s", parts);
     if (strstr(parts, "alloc")) {
         if (*AT(uintptr_t *, V_MALLOC) == base + 0x539ef0 && *AT(uintptr_t *, V_REALLOC) == base + 0x539f10 &&
-            *AT(uintptr_t *, V_FREE) == base + 0x539f60 && !*AT(void **, 0x35cda48) &&
-            rebind(h, "_free", (void *)import_free) && rebind(h, "_realloc", (void *)import_realloc) &&
-            rebind(h, "_malloc_size", (void *)import_malloc_size)) {
+            *AT(uintptr_t *, V_FREE) == base + 0x539f60 && !*AT(void **, 0x35cda48) && x2a_zone_register()) {
             mi_option_set(mi_option_purge_delay, 1000);
             free_orig = AT(engine_free_fn, 0x539f60);
             swap(V_MALLOC, 0x539ef0, (void *)hook_malloc);

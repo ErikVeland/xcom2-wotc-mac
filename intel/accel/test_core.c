@@ -1,5 +1,8 @@
 // Tests for core.c. On a Mac this also covers the direct reads. Prints PASS and exits 0, or aborts.
 #include "accel.h"
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#endif
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,6 +48,35 @@ static void *churn(void *seed) {
 }
 
 #ifdef __APPLE__
+// The system's own functions must accept our memory, including from a thread-exit destructor, which is
+// how libc++ releases a std::thread's record.
+static void *exit_with(void *key) {
+    CHECK(!pthread_setspecific(*(pthread_key_t *)key, x2a_alloc(8, 0)));
+    return NULL;
+}
+static void test_zone(void) {
+    CHECK(x2a_zone_register());
+    for (uint32_t n = 1; n < 3000000; n = n * 3 + 1) {
+        uint8_t *p = x2a_alloc(n, 0);
+        CHECK(malloc_size(p) >= n);
+        p[0] = 7;
+        p = realloc(p, n + 5000);
+        CHECK(p && p[0] == 7);
+        free(p);
+        free(x2a_alloc(n, 4096));
+    }
+    void *system = malloc(100);
+    CHECK(malloc_size(system) >= 100 && !mi_is_in_heap_region(system));
+    free(system);
+    pthread_key_t key;
+    CHECK(!pthread_key_create(&key, free));
+    for (int i = 0; i < 2000; i++) {
+        pthread_t t;
+        CHECK(!pthread_create(&t, NULL, exit_with, &key) && !pthread_join(t, NULL));
+    }
+    pthread_key_delete(key);
+}
+
 static void test_reads(void) {
     char path[] = "/tmp/x2a-read-XXXXXX";
     const char *tmp = getenv("TMPDIR");
@@ -133,6 +165,7 @@ int main(void) {
     uint8_t *z = x2a_alloc(0, 0);
     CHECK(z);
 #ifdef __APPLE__
+    test_zone();
     test_reads();
 #endif
     puts("PASS");

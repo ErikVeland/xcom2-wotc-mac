@@ -41,7 +41,7 @@ Speeding up the game thread will therefore not raise the frame rate in these sce
 
 After a normal exit each run writes `result.json` with engine load markers and pipeline counts. `mtl.*` rows confirm that Metal ran. The Metal run shows Apple's performance HUD; OpenGL runs cannot, so compare frame rates with the Instruments capture.
 
-## Load-time accelerator (27 December 2026, built, not yet run in the game)
+## Load-time accelerator (27 December 2026, no completed run yet)
 
 The first Metal run (`metal-01`) reached the menu and Erik reported a sustained 70 fps. It crashed while loading the Turn 2 save, after the map had loaded. The render thread was in `drawPrimitives:…baseInstance:`. The renderer ignores the error from `newRenderPipelineStateWithDescriptor:error:`, so a missing pipeline is the likely cause. The add-on records the real error.
 
@@ -51,6 +51,18 @@ The first Metal run (`metal-01`) reached the menu and Erik reported a sustained 
 | --- | --- | --- |
 | `find` | 21% in FindFiles (`0x646910`), nearly all from recursive folder walks | Walks each mod folder once, then answers from memory |
 | `loc` | 12% in FileSize (`0x644f00`), nearly all probing localisation files that do not exist | Remembers the misses |
-| `alloc` | 14% in `posix_memalign` alone, plus frees. The engine forces 32-byte alignment (`0x539ef0`), which the earlier allocator patch did not cover | Uses mimalloc for the engine's allocator |
+| `alloc` | 14% in `posix_memalign` alone, plus frees. The engine forces 32-byte alignment (`0x539ef0`), which the earlier allocator patch did not cover | Uses mimalloc for the engine's allocator, registered as a system malloc zone |
 | `read` | At 125 seconds, 31% waiting in the archive reader (`0x11eb7a0`), while the file thread fills 32 KB requests in 4 KB reads | Asks for 256 KB and reads it directly |
 | `metal` | The crash above | Skips draws that have no pipeline and logs the failed shader |
+
+### First run: allocator crash, fixed
+
+`fast-metal-01` aborted during startup, about 12 to 18 seconds after the add-on loaded and before any mod folder was listed, so it says nothing about the other parts. The crash was in the add-on's allocator, not in Metal.
+
+- **Cause:** the game allocates each `std::thread` record with its own `operator new` (`0x53dc4b`). The system's libc++ releases that record with the system `free` when the thread exits. The add-on had redirected only the game's own calls to `free`, so the system rejected the pointer and aborted.
+- **Fix:** the add-on's heap is now registered as a malloc zone, so the system's `free`, `realloc` and `malloc_size` recognise its memory from any library. This replaced the redirected calls. If the system does not recognise the memory, the part turns itself off.
+- **Test:** `accel-test` now repeats the crashing pattern 2,000 times on the Mac before each launch. The fix has compiled but has not run yet.
+
+The engine times saved in that run's `result.json` are wrong. They came from an older log that every copy starts with, and the script now ignores logs that predate the launch.
+
+About 20 seconds passed between launch and the add-on loading. Each trial uses a fresh copy of the game, so this may be macOS checking and translating a new executable, which an installed copy would not repeat. Results now record it as `code_started_s`.

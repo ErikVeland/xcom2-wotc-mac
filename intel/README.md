@@ -1,5 +1,5 @@
 # Intel Mac WotC initial launch and rendering: independent evidence and guarded next test
-Private local experimental work only. No executable, save, game config, cache, existing profile, or installed game modified. No game launched or attached; no trace capture attempted, no denied probe retried. Retained current experimental baseline is StringScanEqualASCII, SHA-256 35f780c42ebbfb6ee29ec8898c91b7a0c1e10c6a0c5e38ecc0cca2eed1bd8988.
+These are the working notes from the first Intel experiments, kept as a record. Current results are in [Intel findings](../docs/intel-findings.md). At the time of writing: No executable, save, game config, cache, existing profile, or installed game modified. No game launched or attached; no trace capture attempted, no denied probe retried. Retained current experimental baseline is StringScanEqualASCII, SHA-256 35f780c42ebbfb6ee29ec8898c91b7a0c1e10c6a0c5e38ecc0cca2eed1bd8988.
 
 ## Actual startup evidence
 The prior real test profiles use exact copied Campaign 46 Mission 30 Turn 2 autosave SHA-256 a87b5760bf9ebf5307386362f54ae134ea27527a6edd8963489c3e9c4e818a71, 221 mods, 242 identical ordered DLC checks. Subphase markers are not first interactive menu timings. Different profile order/user dwell/cold cache and measurement overhead are limitations.

@@ -1,26 +1,51 @@
-# XCOM 2: War of the Chosen — personal Apple silicon research
-Private, local-only engineering workbench. No publisher cooperation, public distribution, game executables, game assets, saves, SDK files, credentials or third-party source committed. Original Steam install is read-only.
+# XCOM 2: War of the Chosen on Apple silicon
+
+Research into making the Mac version of XCOM 2: War of the Chosen load and run well on Apple silicon, with a full set of mods. Feral's Mac release (1.3.2) is Intel-only, so today it runs through Rosetta.
+
+There are two tracks:
+
+- **Intel game:** find out where the existing game spends its time, and speed it up without changing game files.
+- **Native port:** early research into a native ARM64 and Metal version.
+
+This is a personal project. It is not affiliated with or endorsed by Firaxis, 2K, Feral Interactive or Epic Games.
+
+## Status, 27 December 2026
+
+There is nothing here to install yet. Everything is tested on one machine, an M4 Pro Mac mini with 221 mods at 3440×1440, using isolated copies of the game and a save.
+
+| Work | State |
+| --- | --- |
+| Feral's unused Metal renderer | Reaches the menu at about 70 fps, by the tester's reading of the on-screen counter. Crashes while loading a save |
+| Load-time add-on (`intel/accel`) | Its first run crashed at startup. The fix has compiled and is awaiting a run. No speedup has been measured |
+| Earlier Intel patches | Small or unrepeated changes in load time |
+| Native port | Reads game packages and renders some original meshes and materials. Not playable |
+
+[Intel findings](docs/intel-findings.md) has the evidence, including what did not work.
 
 ## Layout
-- `intel/` patches and isolated trials for the existing Intel executable. Start with [the findings](docs/intel-findings.md) and [the handover](docs/claude-intel-handover.md).
-- `src/`, `tests/`, `tools/` native Metal port research, plus the original Intel patch tools.
-- Game files, saves, traces and downloaded reference sources stay out of Git.
 
-## Starting point
-- Feral macOS 1.3.2 (215365.40999), Steam build 5185290, Intel-only under Rosetta on Apple M4 Pro (24 GiB RAM).
-- 221 configured mods, 3440×1440. Games volume is external USB APFS.
-- 71 historical loading-screen records: 31.5 s median, 54 s maximum. Live CPU sample: 10.9 GiB footprint at sampling, 12.5 GiB peak; WinMain spent 380/436 samples waiting on a dispatch semaphore. Actual mission state and FPS not verified because game window capture failed.
-- 198 campaign files and 64 configuration files independently hash-verified in local backup; after testing all campaign files remained unchanged.
+- `intel/`: trials, launchers and the load-time add-on for the Intel game.
+- `src/`, `tests/`, `tools/`: native port research and the first Intel patch tools.
+- `docs/`: findings and design notes. Start with [Intel findings](docs/intel-findings.md), [native port](docs/native-port.md) and [Metal renderer](docs/metal4-renderer.md).
 
-## Current experiment
-The Windows RequestResources fix inspired a Mac-specific hypothesis. Static analysis identifies three callbacks each making a temporary deep copy of a resource-name array before the script call and copying it back afterwards. The original helper allocates and copies UTF-16 strings in each element. The Mac experiment replaces six calls with a 13-byte non-allocating, two-header swap in an otherwise unreachable alignment instruction. 31 byte differences; exact original SHA-256 gate. All existing destructor calls retained.
- 
-**Experimental only:** synthetic x86 helper passed 10,000 transfer/restore cycles; checked callback growth, independently modified origin, aliasing, unaligned pointers. Fail-closed patcher verified exact six redirects, wrong-hash rejection and unchanged source. Game execution of patched copy has not been validated. No claims about real mission loading gains.
+The trial scripts expect the author's folder layout and exact game version, so they will not run elsewhere without changes.
 
-`python3 tools/request_resources_patch.py "/path/to/original"` is dry-run only. No binary is distributed or modified by default. Do not apply to the original Steam app. A separately authorised isolated test with a cloned save and exact build is required.
- 
-## Roadmap
-See docs/native-port.md. Primary goal: source-backed native ARM64 gameplay and modern Metal, preserving full desktop/WotC/mod/save compatibility, with no public release or outreach until Erik explicitly changes scope.
+## Ground rules
 
-## Native graphics work
-See [Metal 4 and MetalFX renderer](docs/metal4-renderer.md) for actual hardware smoke evidence, graphics-call coverage, and fidelity/performance gates.
+- The repository contains no game executables, assets, saves, SDK files or credentials. You need your own copy of the game.
+- Nothing modifies the installed game or original saves. Experiments run in isolated copies and check file hashes before and after.
+- Results state what was measured, on which build, and what is still a guess.
+
+## Build and test
+
+```sh
+pip install ziglang
+python3 intel/accel/build.py build/accel     # builds the add-on and its test program for Intel macOS
+cd intel && python3 -m unittest test_pref_trial
+```
+
+`build.py` downloads mimalloc 2.2.4 (MIT) and checks it against a pinned hash.
+
+## Licence
+
+[MIT](LICENSE), for the code in this repository only.

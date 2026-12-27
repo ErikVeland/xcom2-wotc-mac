@@ -20,6 +20,7 @@ typedef struct { x2a_slot **slots; size_t room, count; } x2a_table;
 
 void *x2a_alloc(uint32_t size, uint32_t align);
 void *x2a_resize(void *p, uint32_t size, uint32_t align);
+bool x2a_zone_register(void);  // macOS only; false if the system does not recognise our memory afterwards
 bool x2a_is_mod_path(const uint16_t *path);
 bool x2a_is_localization(const uint16_t *path);
 bool x2a_listing_add(x2a_listing *l, const uint16_t *name, bool dir);  // false: name needs the original routine

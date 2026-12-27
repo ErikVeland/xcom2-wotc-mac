@@ -41,7 +41,7 @@ class Accelerator(unittest.TestCase):
             (Path(tmp) / 'Accel').mkdir()
             (Path(tmp) / 'Accel/accel.log').write_text(
                 '[    0.00] alloc on\n[    0.00] SKIP metal\n[   41.25] ENGINE READY (x)\n[   41.25] alloc malloc=5\n[   46.00] alloc malloc=9\n')
-            out = pref_trial.accelerator_log(Path(tmp))
+            out = pref_trial.accelerator_log(Path(tmp), 0)
         self.assertEqual(out['engine_ready_s'], 41.25)
         self.assertTrue(out['accel_last'].endswith('malloc=9'))
         self.assertEqual(len(out['accel_skipped_parts']), 1)
@@ -84,8 +84,9 @@ class Results(unittest.TestCase):
             log.parent.mkdir(parents=True)
             log.write_text('[0020.05] Log: start\n[0065.31] Log: ###### OnlineEventMgr waited 0.00 seconds\n'
                            '[0100.00] XCom_Maps: , Plot_A, , 10.34\n[0110.00] Log: --- LOADING MOVIE TIME: 38.0 sec ---\n')
-            self.assertEqual(pref_trial.engine_markers(dest), {
+            self.assertEqual(pref_trial.engine_markers(dest, 0), {
                 'first_log_s': 20.05, 'saves_checked_s': 65.31, 'tactical_map_s': 10.34, 'loading_movie_s': 38.0})
+            self.assertEqual(pref_trial.engine_markers(dest, log.stat().st_mtime + 1), {})
             db = dest / pref_trial.WARMER
             db.parent.mkdir(parents=True, exist_ok=True)
             con = sqlite3.connect(db)
@@ -97,7 +98,7 @@ class Results(unittest.TestCase):
 
     def test_missing_log_gives_no_markers(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(pref_trial.engine_markers(Path(tmp)), {})
+            self.assertEqual(pref_trial.engine_markers(Path(tmp), 0), {})
 
     def test_finder_files_are_ignored_but_mod_aliases_are_not(self):
         self.assertEqual(pref_trial.without_finder({

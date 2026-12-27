@@ -1,4 +1,4 @@
-# Real frontend acceptance gate (private, local)
+# Real frontend acceptance gate
 The first meaningful native executable must load the installed XCOM WotC game state, not a fabricated menu.
 Exact installed WotC config DefaultGame is XComGame.XComStartupGameInfo; commented alternatives XComShell and XComGame.XComMainMenuGame are not the active default.
 DefaultEngine has bSerializeStartupPackagesFromMemory=TRUE, bFullyCompressStartupPackages=TRUE. The configured startup packages are UILibrary_Common, UILibrary_XPACK_Common, UILibrary_PerkIcons, XComEngineMaterials, X2_UnitPalettes, X2NarrativeMoments, XPACK_NarrativeMoments, UEFonts. These exact base filenames do not exist separately in the installed CookedPCConsole; resolve them through startup's exports rather than guessing.

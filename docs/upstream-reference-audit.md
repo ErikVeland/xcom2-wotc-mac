@@ -1,5 +1,5 @@
 # XCOM 2/WotC: upstream source and native-port decision
-27 December 2026 · private local engineering project
+27 December 2026 · personal engineering notes
 
 ## Decision
 
@@ -9,7 +9,7 @@ Keep the **desktop WotC native-port** goal, but treat three paths as separate:
 2. **Main native engine:** use the licensed desktop PC/Mac packages as the source of truth. First qualify an ARM64 package reader/decoder, then use SDK and Highlander APIs as the gameplay/compatibility contract. Implement material/pipeline and resource streaming around our verified Metal 4 backend. Use public source tools as narrow independent oracles instead of rebuilding their entire functionality.
 3. **Switch ARM64 compatibility research:** nxnative already demonstrates an ARM64 XCOM 2 Collection path through Metal. Its source is a powerful reference for shader translation, PSO caching, command/resource lifetimes and Apple GPU scheduling. It is not a desktop UE3 recompilation. Do not switch the main target to a console version merely because it starts; the 221 Workshop-mod workload, desktop saves, input and graphics parity remain an independent requirement.
 
-None of the reviewed sources provides a complete, buildable desktop Firaxis/Feral C++ engine. The existing mod source closes part of the game-script contract, not the native engine/runtime gap. No rights or redistribution assumptions. The project remains local-only.
+None of the reviewed sources provides a complete, buildable desktop Firaxis/Feral C++ engine. The existing mod source closes part of the game-script contract, not the native engine/runtime gap. No rights or redistribution assumptions.
 
 ## Local source collection
 

@@ -72,11 +72,15 @@ def add_accelerator(dest):
     return folder
 
 
-def accelerator_log(dest):
+def accelerator_log(dest, launched):
+    """The log's own clock starts when the add-on loads, so also report how long after launch that was."""
     path = dest / 'Accel/accel.log'
     lines = path.read_text(errors='replace').splitlines() if path.is_file() else []
     out = {'accel_last': next((x for x in reversed(lines) if '] alloc malloc=' in x), None),
            'accel_skipped_parts': [x for x in lines if '] SKIP' in x]}
+    born = getattr(path.stat(), 'st_birthtime', None) if lines else None
+    if born:
+        out['code_started_s'] = round(born - launched, 1)
     for line in lines:
         match = re.match(r'\[\s*(\d+\.\d+)\] ENGINE READY', line)
         if match:
@@ -128,9 +132,10 @@ def stage(variant, name):
     return dest
 
 
-def engine_markers(dest):
+def engine_markers(dest, launched):
+    """Ignores the older log that every copy starts with, in case this run ended before writing its own."""
     log = dest / DATA / 'Logs/Launch.log'
-    text = log.read_text(errors='replace') if log.is_file() else ''
+    text = log.read_text(errors='replace') if log.is_file() and log.stat().st_mtime >= launched else ''
     out = {}
     first = re.search(r'\[(\d+\.\d+)\]', text)
     if first:
@@ -184,9 +189,9 @@ def launch(dest, variant, hud, preflight, accel=()):
     prefs = (dest / PREF).read_bytes()
     result = {
         'run': dest.name, 'variant': variant, 'accel': list(accel), 'hud': hud, 'started': started, 'exit': status,
-        'seconds': round(time.monotonic() - clock, 1), **engine_markers(dest), 'pipelines': pipelines(dest),
+        'seconds': round(time.monotonic() - clock, 1), **engine_markers(dest, wall), 'pipelines': pipelines(dest),
         'preferences_after': {name: values(prefs, path).get(name) for path, name, _, _ in VARIANTS[variant]},
-        **(accelerator_log(dest) if accel else {}),
+        **(accelerator_log(dest, wall) if accel else {}),
         'crash_report': status != 0 and save_crash_report(dest, wall),
         'originals_unchanged': originals(), 'save_unchanged': sha(dest / SAVE) == SAVE_HASH,
     }

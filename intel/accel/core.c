@@ -1,5 +1,8 @@
 #include "accel.h"
 #include <errno.h>
+#ifdef __APPLE__
+#include <malloc/malloc.h>
+#endif
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -24,6 +27,50 @@ void *x2a_resize(void *p, uint32_t size, uint32_t align) {
     mi_free(p);
     return fresh;
 }
+
+#ifdef __APPLE__
+// ---- system heap. Memory crosses between the engine's allocator and the system's: libc++, for one,
+// frees each std::thread's record at thread exit with the system free. Registering a malloc zone lets
+// the system's free, realloc and malloc_size recognise these blocks wherever they are called from.
+static size_t zone_size(malloc_zone_t *z, const void *p) { (void)z; return mi_is_in_heap_region(p) ? mi_usable_size(p) : 0; }
+static void *zone_malloc(malloc_zone_t *z, size_t n) { (void)z; return mi_malloc(n); }
+static void *zone_calloc(malloc_zone_t *z, size_t count, size_t n) { (void)z; return mi_calloc(count, n); }
+static void *zone_valloc(malloc_zone_t *z, size_t n) { (void)z; return mi_valloc(n); }
+static void *zone_memalign(malloc_zone_t *z, size_t align, size_t n) { (void)z; return mi_memalign(align, n); }
+static void *zone_realloc(malloc_zone_t *z, void *p, size_t n) { (void)z; return mi_realloc(p, n); }
+static void zone_free(malloc_zone_t *z, void *p) { (void)z; mi_free(p); }
+static void zone_free_sized(malloc_zone_t *z, void *p, size_t n) { (void)z, (void)n; mi_free(p); }
+static void zone_destroy(malloc_zone_t *z) { (void)z; }
+
+static kern_return_t zone_enumerate(task_t t, void *c, unsigned m, vm_address_t a, memory_reader_t r, vm_range_recorder_t f) {
+    (void)t, (void)c, (void)m, (void)a, (void)r, (void)f;
+    return KERN_SUCCESS;
+}
+static size_t zone_good_size(malloc_zone_t *z, size_t n) { (void)z; return mi_good_size(n); }
+static boolean_t zone_check(malloc_zone_t *z) { (void)z; return true; }
+static void zone_print(malloc_zone_t *z, boolean_t verbose) { (void)z, (void)verbose; }
+static void zone_log(malloc_zone_t *z, void *p) { (void)z, (void)p; }
+static void zone_lock(malloc_zone_t *z) { (void)z; }
+static void zone_statistics(malloc_zone_t *z, malloc_statistics_t *s) { (void)z; memset(s, 0, sizeof *s); }
+static boolean_t zone_locked(malloc_zone_t *z) { (void)z; return false; }
+
+bool x2a_zone_register(void) {
+    static malloc_introspection_t introspection = {
+        .enumerator = zone_enumerate, .good_size = zone_good_size, .check = zone_check, .print = zone_print, .log = zone_log,
+        .force_lock = zone_lock, .force_unlock = zone_lock, .statistics = zone_statistics, .zone_locked = zone_locked,
+    };
+    static malloc_zone_t zone = {
+        .size = zone_size, .malloc = zone_malloc, .calloc = zone_calloc, .valloc = zone_valloc, .free = zone_free,
+        .realloc = zone_realloc, .destroy = zone_destroy, .zone_name = "x2a", .introspect = &introspection,
+        .version = 6, .memalign = zone_memalign, .free_definite_size = zone_free_sized,
+    };
+    malloc_zone_register(&zone);
+    void *p = x2a_alloc(100, 0);
+    bool found = p && malloc_zone_from_ptr(p) == &zone;
+    mi_free(p);
+    return found;
+}
+#endif
 
 // ---- paths
 static uint16_t fold(uint16_t c) { return c >= 'A' && c <= 'Z' ? c + 32 : c == '/' ? '\\' : c; }
