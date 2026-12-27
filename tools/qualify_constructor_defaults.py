@@ -239,6 +239,9 @@ ranges.update({
 "ecfe30:ecfe5d":"4bbd40eb47344264a7f7e0da5a5be1e286755583e07415faeeb0f0269ebcf29f",
 "b5e060:b5e110":"d9f1a37a8d2c4614d13f4b45cc94263253b227361dbbf7bacf7b1afc175954bc",
 "b5c220:b5c330":"0a06be1b7c7609dfc7f409f72454007caa5a8aaeed1e12da5bdd67a2a63f2558"})
+ranges.update({"1000ab0:1000f20":"872c0a801af7dfdc4b4a1963110aef760c0be27d47ce982c2095ba493f79d39d","409990:409b40":"d846b6d4bc142343fb5136c3b71395387b0f9506a6e922f526aa67ab0f5d9901"})
+ranges.update({"b5c770:b5c861":"b9206c5bc3e1f40664b706f922e5b54a1cbabc9c035d9d8fec209f01143a186b","b6ec20:b6eca0":"31f0f65b7868c3bb98b540bde6defaeb2cd70527796091d8efbb68514476b802"})
+expected.update({"__ZN6AActor17execDynamicActorsER6FFramePv":0x101000ab0,"__ZN7UObject15execLess_IntIntER6FFramePv":0x100b5c770,"__ZN7UObject18execDynArrayLengthER6FFramePv":0x100b6ec20})
 expected.update({"__ZN6AActor29SetCollisionFromCollisionTypeEj":0x100ecfe30,
 "__ZN7UObject15execNot_PreBoolER6FFramePv":0x100b5e060,
 "__ZN7UObject19execNotEqual_IntIntER6FFramePv":0x100b5c220})

@@ -1611,3 +1611,51 @@ callback uses LocalPlayerControllers, so real bound local-player
 registration is required before its native iterator can be qualified.
 This is portable source-backed lifecycle execution, not the original
 engine ABI or a working native main menu.
+
+### Complete actual base GRI postplay and first nested sound lifecycle
+
+The previous iterator stop has now advanced. Exact native
+AActor::execDynamicActors at 0x101000ab0 and its world/level iterator
+helper 0x100409990 are independently pinned. The original helper reads
+GWorld's native level array, dynamic actor start index, level status,
+and actor roster, rejecting null/deleted objects; the wrapper applies
+the class ancestry/interface filter and iterator end/skip control flow.
+This implementation admits only the explicit single source-level
+scope with *zero* matching actors even in the unfiltered roster
+superset: the original PRI and TeamInfo iterator bodies therefore both
+run zero times regardless of original filtering state. A nonempty
+candidate roster is refused; general multi-level iteration is not
+claimed. Both source iterator envelopes, class operands, native token
+313, exact original skip targets 166 and 278, skipped AddPRI and
+SetTeam operands and complete return are checked. In this declared
+scope Engine.GameReplicationInfo.PostBeginPlay completes.
+
+The original XComGameReplicationInfo.PostBeginPlay next Spawn uses
+its inherited SoundManagerClassToSpawn and Self owner; actual
+XComShellGRI CDO selects XComTacticalSoundManager. The portable
+registry allocates the actual source-backed actor with 33 inherited
+tags, inserts the owner child link and checks the inherited Actor
+PreBeginPlay branch (not the full override). The original sound
+PreBeginPlay initializes Index to zero and compares it with the
+actual ten authored WiseSoundBankNames references; the native signed
+Less_IntInt declaration 150, native signed comparison and array count
+read are independently verified. Its initial branch is true and
+reaches the first actual global content-manager context lookup at
+stored PC 29 in the 487-byte override. No bank audio data has been
+decoded, reconstructed, played or fetched. No fake content manager
+or audio device is created. The exact typed cast to
+XComGame.XComContentManager and original Engine.GetEngine operands
+are checked, then the pending lifecycle stops before the native
+global lookup.
+
+ARM64 independent actual-source oracle receipt: registered GRI handle
+216, sound handle 217, actual level outer 2 and GRI owner 216;
+217 roster slots at the pending boundary. Both handles invalidate on
+explicit rollback, owner link and both class entries disappear, and
+the source world returns to the completed environment-manager state
+(215 roster slots). 157 exact native export-trie symbols and 182
+pinned installed native ranges verified. The genuine next gate is the
+Engine singleton and XComContentManager source-backed ownership and
+resource lookup lifecycle, then the remaining sound PostBeginPlay
+and Init chain. GameInfo.GameReplicationInfo, GameClass,
+ReceivedGameClass and real local player remain unpublished.

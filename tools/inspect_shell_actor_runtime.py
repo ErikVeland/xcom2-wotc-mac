@@ -129,7 +129,8 @@ xp=parent_call(sp);ep=parent_call(xp)
 assert qualified(xp)=="XComGame.XComGameReplicationInfo.PostBeginPlay" and qualified(ep)=="Engine.GameReplicationInfo.PostBeginPlay"
 cb=code(ep);pc=cb.index(bytes.fromhex("2f613920"));assert pc==81
 pri=resolve(ep[0],struct.unpack_from("<i",cb,pc+4)[0]);assert qualified(pri)=="Engine.PlayerReplicationInfo"
-count=0
+team=resolve(ep[0],struct.unpack_from("<i",cb,119)[0]);assert qualified(team)=="Engine.TeamInfo"
+count=0;teamcount=0
 for r in ids:
  if not r:continue
  _,_,cl=mapped.ex[r];assert cl<0
@@ -139,10 +140,21 @@ for r in ids:
  pkg=aliases.index(symbol(pkgname));target=child((pkg,0),symbol(n),"Class");assert target
  while target:
   if target==pri:count+=1;break
+  if target==team:teamcount+=1;break
   target=sup(target)
 gnum=1
 while any(o==level and symbol(n)=="XComShellGRI" and n[1]==gnum for r,(o,n,c) in mapped.ex.items()):gnum+=1
-wanted.extend([f"G {handle+1} XComShellGRI {gnum} 2 0 3 {len(gf)} {pc} {count} {roster+2} 1", f"X {roster+1} 0 1"])
+sc=resolve(2,struct.unpack("<i",gf["SoundManagerClassToSpawn"][1])[0]);assert qualified(sc)=="XComGame.XComTacticalSoundManager"
+sl=[];q=sc;sf={}
+while q:sl.append(q);q=sup(q)
+for q in reversed(sl):
+ src=sources[q[0]];cdo=struct.unpack_from("<i",src.payload(q[1]),len(src.payload(q[1]))-4)[0]
+ sf.update({n:(k,v) for n,k,v in tags(src,src.payload(cdo))})
+banks=struct.unpack_from("<i",sf["WiseSoundBankNames"][1])[0];assert banks==10
+pre=method(sc,None,"PreBeginPlay");assert qualified(parent_call(pre))=="Engine.Actor.PreBeginPlay"
+spc=code(pre).index(bytes.fromhex("192e"));assert spc==29
+assert count==teamcount==0 and cb.endswith(bytes.fromhex("3130040b53"))
+wanted.extend([f"G {handle+1} XComShellGRI {gnum} 2 0 3 {len(gf)} {spc} {count} {teamcount} {roster+3} 1", f"S {handle+2} XComTacticalSoundManager 2 {handle+1} {len(sf)} {banks}", f"X {roster+1} 0 1"])
 pr=subprocess.Popen([str(reader),*[str(s.path) for s in sources],str(mapped.path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 try:
  seen=[]
@@ -158,7 +170,7 @@ try:
     raw=pr.stdout.read(c);source.f.seek(po);assert raw==source.f.read(c);out=source.block(j)
    pr.stdin.write(b"OK\n"+out);pr.stdin.flush();continue
   print(line,flush=True)
-  if line.startswith(("W ","A ","O ","G ","X ")):seen.append(line)
+  if line.startswith(("W ","A ","O ","G ","S ","X ")):seen.append(line)
   if line=="P":break
  pr.stdin.close();assert pr.wait(timeout=10)==0;assert seen==wanted,(seen,wanted)
  print("PASS source registry, actual environment actor and pending GRI callback/rollback")

@@ -5,7 +5,7 @@ struct RuntimeHandle{uint32_t slot=0,generation=0;explicit operator bool()const{
 struct RuntimeField{ScriptRef layer;std::string kind;std::vector<uint8_t> payload;};
 struct RuntimeActorObject{
  RuntimeHandle handle{},outer{},owner{},worldInfo{};ScriptRef cls{},cdo{};ExactName name;int32_t source=0;std::vector<RuntimeHandle> children;
- std::map<std::string,RuntimeField> fields;bool stateFrame=false,initialized=false,prePlayed=false,postPlayed=false;
+ std::map<std::string,RuntimeField> fields;bool stateFrame=false,initialized=false,prePlayed=false,postPlayed=false,inheritedPrePlayed=false;
  ScriptRef stateNode{};uint16_t latent=0;
  std::optional<ShellEnvironmentCandidate> environment;
 };
@@ -14,7 +14,7 @@ class ShellActorRuntime{
  std::vector<std::unique_ptr<RuntimeActorObject>> slots_{1};std::map<int32_t,RuntimeHandle> source_;
  std::map<ScriptRef,uint32_t,ScriptRefLess> classCounter_;
  std::map<ScriptRef,std::vector<RuntimeHandle>,ScriptRefLess> classBuckets_;
- std::vector<RuntimeHandle> roster_;RuntimeHandle world_,level_,info_,environment_,gri_,worldGRI_;
+ std::vector<RuntimeHandle> roster_;RuntimeHandle world_,level_,info_,environment_,gri_,worldGRI_,sound_;
  RuntimeActorObject& get(RuntimeHandle r){require(r&&r.slot<slots_.size()&&slots_[r.slot]&&slots_[r.slot]->handle==r,"stale runtime object handle");return *slots_[r.slot];}
  RuntimeHandle insert(RuntimeActorObject a){
   require(slots_.size()<65536,"portable registry cap");a.handle={uint32_t(slots_.size()),1};auto h=a.handle;slots_.push_back(std::make_unique<RuntimeActorObject>(std::move(a)));return h;
@@ -53,7 +53,7 @@ class ShellActorRuntime{
   }throw std::runtime_error("runtime name collision limit");
  }
  void initExecution(RuntimeActorObject&a){require(!a.stateFrame,"state frame already initialized");a.stateFrame=true;a.stateNode=a.cls;a.latent=0;}
- void runRelevance(RuntimeActorObject&a,const ShellLocalClasses&classes,const MutatorOptionGate&mutator){
+ void runRelevance(RuntimeActorObject&a,const ShellLocalClasses&classes,const MutatorOptionGate&mutator,bool inheritedOnly=false){
   // Only the declared no-mutator local startup context qualifies. The
   // actual inherited Actor.PreBeginPlay relevant branch and actual
   // GameInfo.CheckRelevance true return are checked in full.
@@ -61,7 +61,8 @@ class ShellActorRuntime{
   auto fn=b_.method(classes.shell,std::nullopt,ExactName::ansi("CheckRelevance"));require(fn&&b_.qualified(*fn)=="Engine.GameInfo.CheckRelevance","actual relevance override");
   auto raw=b_.payload(*fn);auto&m=b_.package(fn->source).meta;auto f=read_frontend_field(m,fn->object,raw);Cursor c{std::span<const uint8_t>(raw).subspan(f.scriptOffset,f.scriptData)};
   require(shell_byte(c)==7&&shell_word(c)==17&&shell_byte(c)==114&&shell_byte(c)==1,"actual relevance guard");auto r=b_.resolve(fn->source,c.i32());require(r&&b_.qualified(*r)=="Engine.GameInfo.BaseMutator"&&shell_byte(c)==0x2a&&shell_byte(c)==0x16&&shell_byte(c)==4&&shell_byte(c)==0x27,"actual empty mutator true return");
-  auto pre=b_.method(a.cls,std::nullopt,ExactName::ansi("PreBeginPlay"));require(pre&&b_.qualified(*pre)=="Engine.Actor.PreBeginPlay","actual inherited PreBeginPlay");
+  auto target=inheritedOnly?b_.root_class(1,"Actor"):std::optional<ScriptRef>(a.cls);require(target.has_value(),"actual actor pre target");
+  auto pre=b_.method(*target,std::nullopt,ExactName::ansi("PreBeginPlay"));require(pre&&b_.qualified(*pre)=="Engine.Actor.PreBeginPlay","actual inherited PreBeginPlay");
   raw=b_.payload(*pre);f=read_frontend_field(b_.package(pre->source).meta,pre->object,raw);
   auto z=std::span<const uint8_t>(raw).subspan(f.scriptOffset,f.scriptData);
   require(z.size()==127&&f.scriptMemory==167,"actual PreBeginPlay extent");
@@ -75,7 +76,7 @@ class ShellActorRuntime{
   // Declared standalone, no mutator: true relevance makes the enclosing
   // condition false. Original memory PC164 is final void return.
   require(z[124]==4&&z[125]==0x0b&&z[126]==0x53,"actual relevance return endpoint");
-  a.prePlayed=true;
+  if(inheritedOnly)a.inheritedPrePlayed=true;else a.prePlayed=true;
  }
  void initialState(RuntimeActorObject&a){
   auto fn=b_.method(a.cls,std::nullopt,ExactName::ansi("SetInitialState"));require(fn&&b_.qualified(*fn)=="Engine.Actor.SetInitialState","actual initial state callback");
@@ -93,12 +94,12 @@ class ShellActorRuntime{
   a.stateNode=a.cls;a.latent=0;a.initialized=true;
  }
 public:
- struct GRIPrefix {RuntimeHandle handle{};ScriptRef post{},basePost{},firstIterator{},blockedClass{};size_t storedPC=0,matchingPRI=0;bool assignedWorld=false,completed=false;};
+ struct GRIPrefix {RuntimeHandle handle{};ScriptRef post{},basePost{},firstIterator{},blockedClass{};size_t storedPC=0,matchingPRI=0,matchingTeams=0,soundBanks=0;RuntimeHandle sound{};ScriptRef soundPre{};bool assignedWorld=false,baseComplete=false,completed=false;};
  // A suspended, original source lifecycle prefix in the portable registry.
  // This is not a successful Spawn return: callbacks after this point must
  // finish before exposing GameInfo.GameReplicationInfo or invoking ReceivedGameClass.
  GRIPrefix beginGRI(const ShellGRIPlan&p,const MutatorOptionGate&mutator){
-  require(!gri_&&!worldGRI_&&p.world==roots_.world&&p.level==roots_.level&&p.worldInfo==roots_.worldInfo&&mutator.empty&&p.gri.passes,"actual GRI source world and declared standalone/no-mutator prefix");
+  require(!gri_&&!worldGRI_&&!sound_&&slots_.size()<65534&&p.world==roots_.world&&p.level==roots_.level&&p.worldInfo==roots_.worldInfo&&mutator.empty&&p.gri.passes,"actual GRI source world and declared standalone/no-mutator prefix");
   RuntimeActorObject a;a.outer=level_;a.worldInfo=info_;a.cls=p.gri.cls;a.cdo=p.gri.cdo;a.name=unique(a.cls);copyDefaults(a);
   auto components=a.fields.find("Components");require(components!=a.fields.end()&&components->second.kind=="ArrayProperty"&&components->second.payload==std::vector<uint8_t>(4)&&!a.fields.contains("CollisionComponent"),"actual GRI inherited empty components");
   auto col=a.fields.find("CollisionType");require(col!=a.fields.end()&&col->second.kind=="ByteProperty","GRI collision enum");
@@ -114,20 +115,62 @@ public:
   // NetMode=NM_Standalone (declared 0): client-only initialization skipped.
   ex(0x0f);ex(1);ref("Engine.GameReplicationInfo.ServerName");ex(0x1f);ex(0);ex(0x61);ex(0x18);ex(0x19);ex(1);ref("Engine.Actor.WorldInfo");require(shell_word(c)==9,"actual TimeDilation context");ref("Engine.WorldInfo.TimeDilation");ex(0);ex(1);ref("Engine.WorldInfo.TimeDilation");ex(0x27);ex(0x4a);ex(0x4a);ex(0x16);
   ex(0x0f);ex(0x19);ex(1);ref("Engine.Actor.WorldInfo");require(shell_word(c)==9,"actual WorldInfo GRI context");ref("Engine.WorldInfo.GRI");ex(0);ex(1);ref("Engine.WorldInfo.GRI");ex(0x17);
-  auto pc=c.p;ex(0x2f);ex(0x61);ex(0x39);ex(0x20);auto pri=ref("Engine.PlayerReplicationInfo");
+  ex(0x2f);ex(0x61);ex(0x39);ex(0x20);auto pri=ref("Engine.PlayerReplicationInfo");
   auto actor=b_.root_class(1,"Actor");require(actor.has_value(),"actual Actor class");auto iterator=b_.method(*actor,std::nullopt,ExactName::ansi("DynamicActors"));require(iterator.has_value(),"actual DynamicActors");
   auto declaration=read_frontend_field(b_.package(iterator->source).meta,iterator->object,b_.payload(*iterator));require(declaration.nativeToken==313&&(declaration.funcFlags&0x400),"actual DynamicActors native declaration");
-  size_t matches=0;for(auto h:roster_)if(h){auto chain=world_ancestry(b_,get(h).cls);if(std::find(chain.begin(),chain.end(),pri)!=chain.end())++matches;}
-  // No native global iterator is executed here. Preserve the exact first
-  // unqualified callback instruction and report the actual roster match count.
+  // The original native iterator enumerates GWorld's levels, starting at
+  // each level's dynamic-actor boundary, excluding null/deleted slots and
+  // checking the requested class ancestry. In this explicitly single
+  // source-level scope, an empty *superset* of matching actors proves the
+  // empty iterator independently of unqualified visibility/filter flags.
+  auto count=[&](ScriptRef target){size_t n=0;for(auto h:roster_)if(h){auto chain=world_ancestry(b_,get(h).cls);if(std::find(chain.begin(),chain.end(),target)!=chain.end())++n;}return n;};
+  auto matches=count(pri);require(!matches,"nonempty native PRI iterator unqualified");
+  auto named=[&](const char*n){auto&m=b_.package(base.source).meta;auto i=c.i32(),v=c.i32();require(i>=0&&size_t(i)<m.nameTable.size()&&!v&&ascii_name(m,{m.nameTable[i],v})==n,"actual GRI iterator call name");};
+  ex(0);ref("Engine.GameReplicationInfo.PostBeginPlay.PRI");ex(0x4a);ex(0x16);require(shell_word(c)==166,"actual PRI iterator skip");ex(0x1b);named("AddPRI");ex(0);ref("Engine.GameReplicationInfo.PostBeginPlay.PRI");ex(0x16);ex(0x31);ex(0x30);
+  ex(0x2f);ex(0x61);ex(0x39);ex(0x20);auto team=ref("Engine.TeamInfo");auto teams=count(team);require(!teams,"nonempty native TeamInfo iterator unqualified");
+  ex(0);ref("Engine.GameReplicationInfo.PostBeginPlay.TI");ex(0x4a);ex(0x16);require(shell_word(c)==278,"actual TeamInfo iterator skip");
+  ex(7);require(shell_word(c)==277,"actual TeamInfo condition");ex(153);ex(0x19);ex(0);ref("Engine.GameReplicationInfo.PostBeginPlay.TI");require(shell_word(c)==9,"actual TeamIndex context");ref("Engine.TeamInfo.TeamIndex");ex(0);ex(1);ref("Engine.TeamInfo.TeamIndex");ex(0x25);ex(0x16);ex(0x1b);named("SetTeam");ex(0x19);ex(0);ref("Engine.GameReplicationInfo.PostBeginPlay.TI");require(shell_word(c)==9,"actual SetTeam context");ref("Engine.TeamInfo.TeamIndex");ex(0);ex(1);ref("Engine.TeamInfo.TeamIndex");ex(0);ref("Engine.GameReplicationInfo.PostBeginPlay.TI");ex(0x16);ex(0x31);ex(0x30);ex(4);ex(0x0b);ex(0x53);require(c.p==c.b.size(),"actual complete Engine GRI PostBeginPlay");
+  // Parent's next actual operation spawns the source-selected sound manager
+  // with self as owner. Resolve the inherited CDO field, not a guessed class.
+  auto data=script(parent);Cursor q{data,6};
+  auto op=[&](uint8_t n){require(shell_byte(q)==n,"actual GRI sound spawn opcode");};
+  auto rr=[&](const char*n){auto r=b_.resolve(parent.source,q.i32());require(r&&b_.qualified(*r)==n,"actual GRI sound field");};
+  op(0x0f);op(1);rr("XComGame.XComGameReplicationInfo.SoundManager");op(0x1c);rr("Engine.Actor.Spawn");op(1);rr("XComGame.XComGameReplicationInfo.SoundManagerClassToSpawn");op(0x17);for(int i=0;i<6;++i)op(0x4a);op(0x16);
+  auto sf=a.fields.find("SoundManagerClassToSpawn");require(sf!=a.fields.end()&&sf->second.kind=="ObjectProperty"&&sf->second.payload.size()==4,"actual default sound manager class");
+  Cursor sc{sf->second.payload};auto soundClass=b_.resolve(sf->second.layer.source,sc.i32());require(soundClass&&b_.qualified(*soundClass)=="XComGame.XComTacticalSoundManager","actual inherited tactical sound manager");
+  auto sg=original_spawn_class_gate(b_,*soundClass);require(sg.passes,"actual tactical sound actor class gate");
+  RuntimeActorObject sound;sound.outer=level_;sound.worldInfo=info_;sound.cls=sg.cls;sound.cdo=sg.cdo;sound.name=unique(sound.cls);copyDefaults(sound);
+  require(!sound.fields.contains("Components")&&!sound.fields.contains("CollisionComponent")&&!boolean(sound,"bCollideActors")&&!boolean(sound,"bCollideWorld")&&!boolean(sound,"bCollideWhenPlacing")&&!boolean(sound,"bStatic")&&!boolean(sound,"bNoDelete")&&!boolean(sound,"bDeleteMe"),"actual sound actor empty collision path");
+  emptyCallback(a.cls,"GainedChild");
+  auto spre=b_.method(sound.cls,std::nullopt,ExactName::ansi("PreBeginPlay"));require(spre&&b_.qualified(*spre)=="XComGame.XComTacticalSoundManager.PreBeginPlay","actual tactical sound PreBeginPlay");
+  require(next(*spre,"Engine.Actor.PreBeginPlay")==*b_.method(*actor,std::nullopt,ExactName::ansi("PreBeginPlay")),"actual sound inherited PreBeginPlay");
+  auto sb=script(*spre);require(sb.size()==487,"actual sound PreBeginPlay extent");Cursor v{sb,6};
+  auto sop=[&](uint8_t n){require(shell_byte(v)==n,"actual sound loop opcode");};
+  auto sr=[&](const char*n){auto r=b_.resolve(spre->source,v.i32());require(r&&b_.qualified(*r)==n,"actual sound loop field");return *r;};
+  sop(0x0f);sop(0);sr("XComGame.XComTacticalSoundManager.PreBeginPlay.Index");sop(0x25);sop(7);require(shell_word(v)==181,"actual sound loop exit");sop(150);sop(0);sr("XComGame.XComTacticalSoundManager.PreBeginPlay.Index");sop(0x36);sop(1);sr("XComGame.XComTacticalSoundManager.WiseSoundBankNames");sop(0x16);
+  auto core=b_.root_class(0,"Object");require(core.has_value(),"actual Core.Object");auto less=b_.method(*core,std::nullopt,ExactName::ansi("Less_IntInt"));require(less.has_value(),"actual signed comparison");auto lf=read_frontend_field(b_.package(less->source).meta,less->object,b_.payload(*less));require(lf.nativeToken==150&&(lf.funcFlags&0x400),"actual signed native comparison");
+  auto bank=sound.fields.find("WiseSoundBankNames");require(bank!=sound.fields.end()&&bank->second.kind=="ArrayProperty","actual authored bank reference array");Cursor bankData{bank->second.payload};auto bankCount=bankData.u32();require(bankCount>0&&bankCount<256,"actual initial sound loop nonempty");for(uint32_t i=0;i<bankCount;++i){auto n=bankData.i32();require(n>0&&n<=512,"actual sound path byte count");bankData.need(n);require(bankData.b[bankData.p+n-1]==0,"sound path termination");bankData.skip(n);}require(bankData.p==bankData.b.size(),"actual sound bank references exact extent");
+  auto pc=v.p; // Index=0 < actual bank count: first content-manager lookup.
+  sop(0x19);sop(0x2e);sr("XComGame.XComContentManager");sop(0x19);sop(0x12);sop(0x20);sr("Engine.Engine");require(shell_word(v)==10,"actual Engine context");sr("Engine.Engine.GetEngine.ReturnValue");sop(0);sop(0x1c);sr("Engine.Engine.GetEngine");sop(0x16);
+  // Both actors remain pending: no content manager, audio device or bank
+  // load is fabricated; no Spawn success, Init or ReceivedGameClass.
   initExecution(a);runRelevance(a,p.classes,mutator);
+  initExecution(sound);runRelevance(sound,p.classes,mutator,true); // exact super branch; override remains pending
   auto h=insert(std::move(a));auto&bucket=classBuckets_[p.gri.cls];bucket.push_back(h);roster_.push_back(h);
   gri_=h;worldGRI_=h;
-  return {h,*shellPost,base,*iterator,pri,pc,matches,true,false};
+  sound.owner=h;RuntimeHandle sh;
+  try{sh=insert(std::move(sound));classBuckets_[sg.cls].push_back(sh);roster_.push_back(sh);get(h).children.push_back(sh);sound_=sh;}
+  catch(...){
+   if(sh){if(!roster_.empty()&&roster_.back()==sh)roster_.pop_back();auto i=classBuckets_.find(sg.cls);if(i!=classBuckets_.end()&&!i->second.empty()&&i->second.back()==sh)i->second.pop_back();slots_[sh.slot].reset();}
+   bucket.pop_back();roster_.pop_back();slots_[h.slot].reset();gri_={};worldGRI_={};throw;
+  }
+  return {h,*shellPost,base,*iterator,pri,pc,matches,teams,bankCount,sh,*spre,true,true,false};
  }
  void rollbackGRIPrefix(RuntimeHandle h){
-  require(gri_==h&&worldGRI_==h&&!get(h).postPlayed&&!get(h).initialized&&roster_.back()==h,"actual pending GRI rollback");
-  auto& bucket=classBuckets_[get(h).cls];require(!bucket.empty()&&bucket.back()==h,"pending GRI bucket");bucket.pop_back();roster_.pop_back();slots_[h.slot].reset();gri_={};worldGRI_={};
+  require(gri_==h&&worldGRI_==h&&!get(h).postPlayed&&!get(h).initialized&&sound_&&roster_.back()==sound_,"actual pending GRI rollback");
+  auto& snd=get(sound_);require(snd.owner==h&&!snd.prePlayed&&!snd.postPlayed&&get(h).children==std::vector<RuntimeHandle>{sound_},"actual pending sound owner");
+  auto& sb=classBuckets_[snd.cls];require(!sb.empty()&&sb.back()==sound_,"pending sound bucket");sb.pop_back();roster_.pop_back();slots_[sound_.slot].reset();sound_={};get(h).children.clear();
+  require(roster_.back()==h,"actual pending GRI roster");auto& bucket=classBuckets_[get(h).cls];require(!bucket.empty()&&bucket.back()==h,"pending GRI bucket");bucket.pop_back();roster_.pop_back();slots_[h.slot].reset();gri_={};worldGRI_={};
  }
  RuntimeHandle pendingWorldGRI()const{return worldGRI_;}
  ShellActorRuntime(const ScriptBindings&b,const PackageMetadata&m,const WorldMapRoots&r):b_(b),m_(m),roots_(r){
