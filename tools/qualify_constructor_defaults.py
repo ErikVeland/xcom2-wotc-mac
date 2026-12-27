@@ -168,6 +168,15 @@ expected.update({'__ZN16FD3D11DynamicRHIC2EP12IDXGIFactory17D3D_FEATURE_LEVEL': 
 ranges.update({'c85695:c857dd': '085e81d7ebba10b3fa1d03029e5e3063aaccfd4dd52e6ffe6a665814e778ba03', '3378a60:3378a90': '01dba542e592d257b8e7afa4a59fd41d812e0ca75e1eca0b7a3e7804260541c6', '244060:244850': '383a7897fef20f3bd6bf92412ae64475b2c2ffe8c74037cd84f553173d117ff4'})
 expected.update({'__ZN16FShaderParameter4BindERK19FShaderParameterMapPKDsj':0x1004FA2E0,'__Z16appInitShowFlagsv': 4312155872, '__ZN19UGameViewportClient19InternalConstructorEPv': 4298287488, '__ZN19UGameViewportClient4DrawEP9FViewportP7FCanvas': 4298296160, '__ZN19FPrimitiveSceneInfoC2EP19UPrimitiveComponentP20FPrimitiveSceneProxyP6FScene': 4312142832, '__ZN20TBasePassPixelShaderI17FNoLightMapPolicyLj0ELj0EE25ConstructCompiledInstanceERKN23FMeshMaterialShaderType29CompiledShaderInitializerTypeE': 4307573056, '__ZN20TBasePassPixelShaderI17FNoLightMapPolicyLj0ELj0EE10StaticTypeE': 4351652248, '__ZNK17FMaterialResource12GetBlendModeEv': 4309658064})
 ranges.update({'10646e0:1064847': '0c79eaa6a346a67ea39abc5b011b31ce6a99ec3593b692860b57c6f80be4efc4', '32a980:32aa60': '4e6599cd56b2c044ba6b41838a94dd8ce5abfe40d5b72d072240e215170063e1', '32cd0f:32ce4a': '94b23bf99b409d72c507195013c934a8b1d9858075c4b2e4f435d4e4c37f1948', 'c7a573:c7a59f': '6f7b637890c498b477c6b989803b24baef5d8cbde7a346a95dcb9d8109d234e2', 'c05940:c05982': 'c31892a268f1480830221f73bf89cf3c25fa92979a829d89993761e0c91d3bb4', 'c49d97:c49db3': '4887c7a820762d843bbbab790ece22064bc64bf6c29513024033bfdbf54e23bb', 'c554df:c555e6': '4e02ad7e068a9254807d6e029e2733b006903ac05e747d969279049482d73d79', '9bc862:9bc8a7': '1152be10ded2223e8395a9ec2d7c3ec18a3fd5a41588a369c0defdb07a4d4482', '106196d:106198b': '1de943c170825012432c0ce0628986c3ad4262e07ec5666e343189e8e88088f3', 'dfef30:dfef51': 'a58096dcab31277539de0e2287d6a820e35662e0a289e027df9ee0096d8741fd', 'e029d0:e029e4': '6d276e2a9f5af9fc1afcb7cd133ad2d34d414e10fa16575c08f19d2a71dcfdee'})
+ranges.update({
+"557910:5579c4":"fa1a2f04b2ac7a239b51e6d955dbb72dad7a81a8c7dbffba298718d05dcf2055",
+"ffc4a0:ffc4b8":"0b5d4f0aff9e767ab473e2878f522a0db77f40591dd7e232476cb2eea7a9857b",
+"ffc4c0:ffc4fe":"28530267d084a33efc615d560f4c761ebe4e5b5f411251f040eb7f37de4d651e",
+"1009c55:1009c96":"d698ad81269ceb27aea8024b7ec601784af0fc246c4ecdfe762c47f3d23da514"})
+expected.update({
+"__ZN6AActor9execSleepER6FFramePv":0x100557910,
+"__ZN6AActor13execPollSleepER6FFramePv":0x100ffc4c0,
+"__ZN6AActor12ProcessStateEf":0x101009bf0})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -308,4 +317,6 @@ with open(binary,"rb") as f:
  assert f==(0x1bfffff000000fc,0x53480000000000) and f[0]&4 and f[1]&0x11000000000000
  mask=struct.unpack_from("<2Q",m,0x27c6380);assert not (f[0]&mask[0]&4) and not (f[1]&mask[1]&0x11000000000000)
  assert m[0x106196d:0x106197e]==bytes.fromhex("418b86c4010000c1e81483e00148c1e021")
+ assert call(0x5579b4)==0x100ffc4a0
+ assert struct.unpack_from("<d",m,0x27bd650)[0]==0.5
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")

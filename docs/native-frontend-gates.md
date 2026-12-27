@@ -1346,3 +1346,32 @@ execution receipt. Next gates: actual world/streaming and latent-state
 execution, remote event dispatch and Matinee activation; deferred
 GBuffer lighting/composition, skeletal animation and Scaleform UI
 remain unimplemented.
+
+### Actual Running state latent entry and scheduler gate
+
+Qualified actual XComShell.Running Begin label and first bytecode
+instruction, Engine.Actor.Sleep native index 256 with original
+0.001000000047 binary32 seconds. Native executable registration
+identities Actor::execSleep, execPollSleep and ProcessState, exact
+stored latent token 0x180 and tick predicate are pinned. The original
+poll subtracts elapsed binary32 tick time, then clears the state's
+latent token iff the remaining value in binary64 is strictly less
+than elapsed tick time multiplied by 0.5. ProcessState checks that
+token before proceeding. The portable bounded state frame preserves
+actual stored resume PC 8. Actual ARM64 independent source oracle
+passed 0.25ms ticks (4 ticks to resume), 1ms (1 tick) and 60Hz (1 tick),
+including exact binary32 remaining values and latent token, not
+wall-clock sleeps. Original code did not launch.
+
+The next actual nested context expression resolves Engine.Actor.WorldInfo
+and Engine.WorldInfo.MyLocalEnvMapManager before SetEnableCaptures.
+A qualified live world/environment manager is essential before
+advancing; absence of a serialized override is not a live null
+pointer assertion. Hence this is an exact state instruction and
+scheduler fixture, not execution of a live original Shell instance.
+The actual XComGameReplicationInfo.DoRemoteEvent function itself has
+61 stored script bytes, 89 memory bytes, zero native function token:
+execute that original script and its actual sequence context rather
+than substituting a remote event shortcut. Reproduce with
+tests/wotc_shell_latent_actual.cpp and tools/inspect_shell_latent.py.
+123 exact symbols and 145 pinned ranges qualify native behavior.
