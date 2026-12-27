@@ -189,6 +189,20 @@ expected.update({
 "__ZN7UObject23execEqualEqual_BoolBoolER6FFramePv":0x100b5df40,
 "__ZN7UObject13execJumpIfNotER6FFramePv":0x100b72000,
 "__ZN6AActor25GetALocalPlayerControllerEv":0x101004aa0})
+ranges.update({
+"975000:975040":"49fe2aa65593d26188e8928884a86ff4695529da05a1dfe2a88452d5fafee841",
+"336e5d:336ea8":"b8250d54c95e94b60cb8afeb70707bdcae601ab881e6e54c7de3d2bf23bfaca5",
+"337031:33709f":"efc0639da2a27c61c5bbbdafa4fccb4b19615dd56dea29143b5bec25e458bbe6",
+"6a7b6:6a8a9":"46797bfbb592862fd55fba885f0968f29e15fe4dfa73fa77b3cc2e4d01db7f68",
+"6a8a9:6a90d":"cf2ed404a654b4db1b8ef80cd00cd47a270cafcb84784d81aa34fce4312a4001",
+"6b230:6b25c":"c5c34d605c0e4d0b3da03c07c303faa4956b486a613e4f8b5c780e470160ecea",
+"b5dd30:b5de14":"fa82a8a54a21afadb021d46f7747d4507d6c55243ef2e1f9dad20f17bcce10a8"})
+expected.update({
+"__ZN6UWorld8IsServerEv":0x100975000,
+"__ZN12ULocalPlayer14SpawnPlayActorERK7FStringRS0_":0x100336e40,
+"__ZN6UWorld14SpawnPlayActorEP7UPlayer8ENetRoleRK4FURLRK12FUniqueNetIdR7FStringh":0x10006a350,
+"__ZN7UObject19execAndAnd_BoolBoolER6FFramePv":0x100b5dd30,
+"_ENGINE_GetUniqueNetId":0x1035cc2f0,"_ENGINE_Login":0x1035cc490,"_ENGINE_PostLogin":0x1035cc840})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -331,4 +345,8 @@ with open(binary,"rb") as f:
  assert m[0x106196d:0x106197e]==bytes.fromhex("418b86c4010000c1e81483e00148c1e021")
  assert call(0x5579b4)==0x100ffc4a0
  assert struct.unpack_from("<d",m,0x27bd650)[0]==0.5
+ assert call(0x336e68)==expected["__ZN6UWorld8IsServerEv"]
+ assert call(0x337096)==expected["__ZN6UWorld14SpawnPlayActorEP7UPlayer8ENetRoleRK4FURLRK12FUniqueNetIdR7FStringh"]
+ assert call(0x6a87e)==0x10006b060
+ assert 0x10006b241+struct.unpack_from("<i",m,0x6b23d)[0]==expected["_ENGINE_Login"] and 0x10006a8ed+struct.unpack_from("<i",m,0x6a8e9)[0]==expected["_ENGINE_PostLogin"]
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")

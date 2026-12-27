@@ -1417,3 +1417,40 @@ require the world/sequence and actor runtime activation path. No
 ShellMenuReady event has been dispatched and no interactive menu is
 claimed. Reproduce via tests/wotc_shell_environment_actual.cpp and
 tools/inspect_shell_environment.py using actual installed local files.
+
+### Native local-player lifecycle binding and actual Login first branch
+
+Installed native ULocalPlayer::SpawnPlayActor checks UWorld::IsServer,
+whose exact decision is false if either active driver has a server
+connection and true otherwise. Both pointers are checked independently.
+The nine possible driver-state pairs pass native ARM64. This is a pure
+qualified predicate, not an actual connection/NetDriver bootstrap.
+The original local-player native flow resolves GetUniqueNetId and the
+local-player array ordinal (255 if absent), calls UWorld::SpawnPlayActor
+with role byte 1, then assigns its result to UPlayer+0x68. UWorld's
+native path calls the actual ENGINE_Login callback via ProcessEvent;
+only a non-null returned controller receives player index, player
+association, local/remote role, and ENGINE_PostLogin. Both global
+callback name identities and direct native callsites are pinned.
+No pointer is fabricated on incomplete Login.
+
+Actual XComShell resolves Login to inherited XComGame.XComGameInfo.Login
+#96514 (1,181 stored / 1,697 memory bytes) and PostLogin to actual
+XComShell.PostLogin #96575. Its first bytecode assignment sets bAdmin
+false; native index 130 implements short-circuit Bool AND against
+GameInfo.bUsingArbitration and bHasArbitratedHandshakeBegun. The observed
+first false branch skips to stored PC54/runtime PC82. The true/true
+branch assigns error from actual inherited GameMessageClass, whose
+actual GameMessage CDO MaxedOutMessage matches installed INT text, and
+returns None. Independent package/default/localisation oracle verifies
+all four input combinations and the unread second operand when the first
+is false. Source-declared initial arbitration fields are both false;
+that is not a claim about a live session after InitGame.
+
+The accepted first branch's next actual dependency is GameInfo.BaseMutator,
+then its actual runtime callback. The remaining Login body, actual
+GameReplicationInfo and PlayerController creation/SpawnActor callbacks,
+GetUniqueNetId and PostLogin still gate creation/binding of the true
+local player. No event/menu execution is claimed. Native receipts:
+135 exact export symbols and 157 native-range pins. Reproduce using
+tests/wotc_shell_login_actual.cpp and tools/inspect_shell_login.py.
