@@ -1090,3 +1090,14 @@ The installed refshadercache-pc-d3d-sm4.upk contains an authentic Engine.ShaderC
 * First 128 original programs fully decoded as DXBC containers with 784,780 bytecode bytes, 11,218 instruction boundaries, 726 reflected resource bindings and 1,397 signature entries; corrupt DXBC extent rejected. Exact original FName/GUID/source-hash, program offsets, pixel/vertex stage, reflection register/semantic and token envelopes retained.
 * Witness SHA256 c086f70170084db1f35fea80a74f6cc0246b64282d6091d9359c6f2fec8107ed. Native original binary receipt: 86 exact export-trie symbols/98 pinned ranges, including UShaderCache::Serialize, FShader::Serialize, FMaterialShaderMap::Serialize and four static-parameter serializer callsites.
 * No DXBC instructions execute yet. Real runtime material-instance permutation selection, resource/uniform expression binding and a native shader translator are separate required gates. The original shader bytecode is read locally and not stored in source control.
+
+### Original per-material permutation and program selection
+
+Using the exact original FMaterial and UMaterialInstance serialization callsites and the compiled map table, native matching now compares complete static keys normalized only by exact cross-package FName bytes and instance number. Masters use the default/no-overrides key only when the observed resource prefix is qualified. Static MICs use complete end-of-payload parameter set matches; no partial match, fuzzy names or nearest variant. Unknown/ambiguous and inherited instances remain unresolved. This is authentic compiled material identity, not a claim that a particular pass is active at runtime.
+
+* XComShell: 173/175 local master defaults and 66/78 static MIC variants uniquely matched.
+* XPACK_Shell_Intro: 118/118 local master defaults and 59/78 static MIC variants uniquely matched.
+* Genuine AdventFloorDetailsA and AdvAssaultRifle_MATINST in both maps: all 6 original FLocalVertexFactory floor programs and all 6 original FGPUSkinVertexFactory rifle programs decoded through the actual selected material map in each world (24 source program occurrences, 126,000 bytecode bytes). Actual shader type, GUID, physical/logical code identity, stage, reflection and instruction counts match the independent oracle. No choice of runtime light/pass policy is asserted.
+* ARM64/Rosetta witness SHA256 44f88117d5afca4bc5670f58d325bf8a41f58d0b5bcc05a3e62be87cac89b5ee; native binary receipt 89 exact export-trie symbols and 101 pinned ranges including the original FMaterial::Serialize and UMaterialInstance::Serialize static-parameter call ordering.
+
+Next requires original uniform-expression evaluation and binding, DXBC-to-Metal execution, and actual frontend scene/sequence activation. No game launch or original file modifications.

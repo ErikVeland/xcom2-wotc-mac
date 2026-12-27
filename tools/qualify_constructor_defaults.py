@@ -131,6 +131,15 @@ ranges.update({
 "50ffe0:510290":"9f125fb13cc0da901f3a894dcb6f5159b8b93d5cbef24b31117c5c1ff4944c99",
 "510520:510900":"ecb23bcf3b282fffeea39bd086201cc114ff3a7f94e19f2cd9f3ff124d18ef66",
 "510900:510ba0":"ec39a930ff92b6edf854c9e037071e9d979a6cef5b8a8123c671bf6155295a69"})
+expected.update({
+ "__ZN9UMaterial9SerializeER8FArchive":0x1001dcef0,
+ "__ZN17UMaterialInstance9SerializeER8FArchive":0x100df2200,
+ "__ZN9FMaterial9SerializeER8FArchive":0x100df2510
+})
+ranges.update({
+"df2200:df2440":"048616289caabc128d95a5f386adeba302b14be9e9b013bd20e54c8bbd2ccef7",
+"df2510:df2628":"0ab7021fa8e8fcffd0afd33b589fbc53e2b3f55e65283ca3f5415f6636322f54",
+"1dcef0:1dd1d0":"ff4f9f539f690f364e9faf9b7a3169a97e3b47622e780e08c5d0fb23ef77eefd"})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -233,4 +242,6 @@ with open(binary,"rb") as f:
  assert call(0x6955f7)==expected["__ZlsR8FArchiveR25FSkeletalMeshVertexBuffer"]
  assert call(0x4ea585)==expected["__ZN18FMaterialShaderMap9SerializeER8FArchive"]
  assert call(0x4eabe2)==0x100510290 and call(0x4eabed)==0x10050ffe0 and call(0x4eac03)==0x100510520 and call(0x4eac1d)==0x100510900
+ assert call(0x1dcf68)==expected["__ZN9FMaterial9SerializeER8FArchive"] and call(0xdf231b)==expected["__ZN9FMaterial9SerializeER8FArchive"]
+ assert call(0xdf2352)==0x100510290 and call(0xdf235e)==0x10050ffe0 and call(0xdf2374)==0x100510520 and call(0xdf238d)==0x100510900
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")
