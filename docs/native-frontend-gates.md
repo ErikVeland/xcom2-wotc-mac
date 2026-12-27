@@ -605,3 +605,77 @@ GameDifficulty TimeLimit MaxSpectators MaxSpectatorsAllowed
 BroadcastHandlerClass BroadcastHandler reproduce the independent CDO and
 first Spawn operand witness. All installed files remain read-only; no
 original executable or proprietary code bytes are saved here.
+
+### Actual startup map world roots and first native world initialization gate
+
+The installed BaseEngine.ini URL Map/LocalMap is Entry/Entry. Installed
+DefaultEngine.ini overrides this to XComShell/XComShell; the isolated
+generated XComEngine.ini selects XComShell/XPACK_Shell_Intro. These three
+config identities and exact values are independently hash-checked, not a
+live runtime map-selection observation. Both installed candidate maps
+are qualified using their pinned full-file SHA256, exact 845/120 metadata,
+strict internal flag-8 block decoder and bounded logical reader.
+
+The original native map reader resolves only unique class-checked roots
+and validates the actual serialized native reference prefixes:
+
+- XComShell: TheWorld export 12938 (Engine.World), PersistentLevel 4014
+  (Engine.Level), WorldInfo#1 12939 (Engine.WorldInfo).
+  World payload 4976 bytes, Level 25436, WorldInfo 342.
+  Level roster 214 slots, 212 distinct positive actor exports all owned
+  by the actual PersistentLevel, two null slots. Actor index 0 is the
+  actual WorldInfo, index 1 is null.
+- XPACK_Shell_Intro: corresponding exact exports 8981, 2844, 8982.
+  World payload 140 bytes, Level 54369, WorldInfo 342. Level roster 236
+  slots, 233 distinct positive actor exports all owned by the real
+  PersistentLevel, three null slots; WorldInfo at index 0 and null index 1.
+
+For both maps the native serialized World reference is at stored offset 12;
+it matches the actual owned PersistentLevel. Level's first native
+reference matches its own export and the following count and complete
+ordered actor references are checked. The WorldInfo 26-byte state-frame
+prefix is retained opaque (not executed), followed by the actual six
+tagged properties: bPathsRebuilt true, VisGroupData (typed owned
+XComVisGroupData), WorldPostProcessChain (typed PostProcessChain),
+PhysXSceneProperties struct of 138 opaque bytes, bDirtyComponents false,
+and Tag WorldInfo. XComShell visibility and post-process object refs
+14074 and 10661; intro refs 9972 and 7845.
+
+Native ARM64 and Rosetta agree with independently decoded actual payload
+hashes, config maps, full ordered actor references and all selected tags.
+Three negative tests per map reject invalid world/actor/tag data mutated
+only in transient memory. Ordered qualification hashes:
+XComShell cb7f5c8cfbb0679bfaf14e445a50abdf9ed88ec5a8ada59b152ff98b20e072bb;
+XPACK_Shell_Intro 47a0cdc5e76a094ad9bbe130df19026a539814776cbf2d7d692f8b6a3c642cf9.
+Noncanonical/mixed actor class ownership is not guessed; actor references
+are admitted as serialized identities, not instantiated actors.
+
+The independent installed binary verifier now resolves 30 exact export
+trie symbols and 27 instruction ranges. The actual LoadMap execution
+chain at 0x100606b75..0x100606bdc calls LoadPackage, checked UWorld lookup
+with literal UTF-16 TheWorld, assigns the returned object to _GWorld,
+roots it through UObject::AddToRoot, then calls UWorld::Init. Later
+0x100607bef calls UWorld::SetGameInfo; that real routine calls
+UWorld::SpawnActor at 0x100974c11 and stores the resulting actor on
+WorldInfo at native offset 0x768. Thus genuine world initialization and
+GameInfo spawn precede the script InitGame path qualified earlier.
+
+The installed UWorld::Serialize serializes PersistentLevel at native
+offset 0x80 after base UObject serialization. ULevelBase::Serialize
+serializes its leading object reference then actor array at native 0x60
+(count at 0x68). UWorld::Init reads PersistentLevel 0x80, calls the
+actual MakePrimitiveOctree and AllocateScene, handles the second actor
+slot (null in both real maps), calls SpawnBrush on that path, constructs
+UModel and invokes ULevel::SortActorList. These are concrete earlier
+runtime dependencies, not safe hooks to skip. The next executable gate
+is real UObject graph linking/initialization for the maps, including
+native scene allocation, primitive octree, builder brush/model and actor
+roster initialization. Only then can world-owned GameInfo and
+BroadcastHandler be spawned. No GWorld pointer is assigned by the
+qualification probe, no actor or scene fabricated, no actual menu
+claimed. The original installed files are read-only.
+
+Reproduce using inspect_world_map.py with actual cooked package root,
+private decoder, separately compiled ARM64/Rosetta world-map probes and
+isolated generated XComEngine.ini. qualify_constructor_defaults.py
+also qualifies the expanded installed world native call-chain evidence.
