@@ -6,8 +6,8 @@ void put(std::vector<uint8_t>& b,size_t at,uint32_t n){for(unsigned i=0;i<4;++i)
 template<class F>void reject(F action){bool bad=false;try{action();}catch(const std::exception&){bad=true;}assert(bad);}
 int main(){
  PackageMetadata m;for(const auto*n:{"None","ClassA","Default__ClassA","Test","BoolProperty","IntProperty","ObjectProperty","StrProperty","ArrayProperty"}){m.atoms.push_back(std::string(1,1)+n);m.nameTable.push_back(uint32_t(m.nameTable.size()));}
- Object cls;cls.name={1,0};cls.size=58;m.exports.push_back(cls);
- Object d;d.name={2,0};d.cls=1;d.size=65;m.exports.push_back(d);
+ Object cls{};cls.name={1,0};cls.size=58;m.exports.push_back(cls);
+ Object d{};d.name={2,0};d.cls=1;d.size=65;m.exports.push_back(d);
  std::vector<uint8_t> c(58);put(c,54,2);assert(class_default_ref(m,1,c)==2);
  std::vector<uint8_t> b(65);
  // net index=4, Test bool tag header=24, inline byte=1; next Int tag=28, terminal=8.
