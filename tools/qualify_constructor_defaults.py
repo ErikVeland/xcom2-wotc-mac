@@ -156,6 +156,10 @@ ranges.update({
 "524350:524470":"f937eb174c3f3ac423a38c6bac54558217f09d7d6963f3b16c99c155cc1e7149",
 "c7fba0:c7fc8a":"31eb2a804c3c455e895f18d848b984fef37fcbd278b35b13ff84eec1386d49f6",
 "c7fdae:c7fe19":"a6d2129fbad81ca6648b2db3d87fdd0bd8f7ad02a77ff7cb5e53232d468a7e97"})
+expected.update({'__ZN21FUniformExpressionSet9SerializeER8FArchive': 4309647472, '__ZN33FMaterialUniformExpressionTexture9SerializeER8FArchive': 4309666448, '__ZNK33FMaterialUniformExpressionTexture15GetTextureValueERK22FMaterialRenderContextRK9FMaterialRPK8FTexture': 4309666688})
+ranges.update({'9c2260:9c2320': 'a678d9149cf1e86f5744ae1c3f87fb386c360ccadddf8a8407ac6e1a7d54a428', 'e00070:e0012b': 'f6ef302596902c43d2cbb48e1766a9c151f06d2b332b63a2bd4e619752f0357d', 'e0012b:e00206': 'e766ff3cc194faa5825a50d8aac2f4dfba46af10333a5cc016e8651a4c2e846f', 'e04b15:e04b7b': 'd7c89567b0d22d52fbf08950cfc6df94f347ed616d4962515f99d531d346447e', 'e04b80:e04bda': '03a83e60609aeb5ce078215619536eeeb56ba40104564ad06cd41ec3339e9aa1', 'df268e:df269a': '61cc54ed760e603d03fe7be9dd1fd76972a745ea44c94ad249151d35e0dcaf8a'})
+expected.update({'__ZN25FMaterialShaderParameters4BindERK19FShaderParameterMap16EShaderFrequency': 4305169296, '__ZN30FMaterialPixelShaderParameters4BindERK19FShaderParameterMap': 4305171616})
+ranges.update({'9bab90:9bb3c0': '15584ef39e708395e97092d8a69e580d101b30040e07fd1aa3f8cb7607fadf3f', '9bb4a0:9bb8d0': '0984691c635895ec60b098b0d6995aa3517398a9cb60d84ffd3beb189d21cc60'})
 with open(binary,"rb") as f:
  m=mmap.mmap(f.fileno(),0,access=mmap.ACCESS_READ)
  assert hashlib.sha256(m).hexdigest()=="850bd43e4cc3b6ef88ecde7ab7e2d80e87023bf3485d8beedad97a65654f9ef3"
@@ -266,5 +270,11 @@ with open(binary,"rb") as f:
  assert m[0x52440e:0x524414]==bytes.fromhex("c700ffffffff")
  assert struct.unpack_from("<2f",m,0x27bdab8)==(-1.0,1.0)
  for offset,name in ((0x297b55a,"LocalToWorld"),(0x297b574,"LocalToWorldRotDeterminantFlip"),(0x297b5b2,"WorldToLocal")):
+  assert m[offset:offset+2*(len(name)+1)].decode("utf-16le")==name+"\0"
+ assert call(0x9c2319)==expected["__ZN21FUniformExpressionSet9SerializeER8FArchive"]
+ assert [call(q) for q in (0xe00091,0xe0009d,0xe000a9,0xe000b5,0xe000c8)]==[0x100e19940,0x100e19940,0x100e00370,0x100e19940,0x1000f4d90]
+ assert call(0xdf2695)==0x100e01370
+ assert call(0x9bb4bc)==expected["__ZN25FMaterialShaderParameters4BindERK19FShaderParameterMap16EShaderFrequency"]
+ for offset,name in ((0x29bcb66,"Uniform%sVector_%u"),(0x29bcb8c,"%sTexture2D_%u"),(0x29bcbaa,"%sTexture2D_%u_Sampler")):
   assert m[offset:offset+2*(len(name)+1)].decode("utf-16le")==name+"\0"
  print("PASS",len(found),"exact trie symbols,",len(ranges),"pinned constructor/world/linker/Spawn ranges; verified native component inheritance/serialization and CreateExport archetype/default path")

@@ -1136,3 +1136,34 @@ tools/inspect_dx_vertex.py <cooked root> <private decoder> <probe>
 <diagnostic output prefix>. Original bytecode is read from the local
 authorised installed cache, not committed. No game launch, original
 file modifications or playable menu.
+
+### Original floor pixel uniform-expression and reflected texture-slot gate
+
+The cooked selected AdventFloorDetailsA shader map contains a redundant
+exact static permutation key followed by retained native uniform
+expressions, even though many editor graph outputs were stripped. The
+strict native reader validates that key and selected expression profile,
+reads 3 vector, 3 scalar and 5 texture expressions, and rejects
+unsupported trailing data instead of guessing. Actual local material
+instance property overrides retain six explicit parameters (two scalars,
+one vector, three original texture references) independently witnessed.
+Native binary evidence covers FMaterialShaderMap::Serialize,
+FUniformExpressionSet::Serialize, texture resource fallback and the
+real shader binder index-format strings (101 exact exports, 115 ranges).
+
+Two actual compiled floor base-pass pixel shader variants each use
+texture slots 0–4: Damage_Normal, Normal, Damage_Diffuse, Diffuse and
+Masks. Exact direct local MIC references resolve Normal=8670,
+Diffuse=8668 and Masks=8669; the two damage textures do not have direct
+overrides and are deliberately unresolved (not replaced by zero/white).
+The actual compiled FRSMPixelShader has independent register slots 0–2
+that correspond to uniform expression indices 2, 3, 4, respectively:
+Damage_Diffuse, Diffuse and Masks. The differing register vs expression
+indices are important and independently verified. Native ARM64 and
+independent Python source oracle agree exactly, witness SHA256
+2344843dd93165e6cf6666850446821d84412284243a2acee2d17550fadfaa06.
+
+No original fragment shader has been executed: imported default textures
+and runtime material render-proxy/uniform contexts, pixel instructions,
+constant-buffer variables, sampler state and lighting still require
+qualification. No game launch, original files changed, or fake menu.

@@ -70,7 +70,7 @@ struct ShaderHeader{uint32_t record=0,end=0,bytecode=0,size=0;NameRef type{};uin
 struct ShaderMapRef{ShaderGuid shader{};NameRef type{};};
 struct ShaderFactoryRef{NameRef factory{};std::vector<ShaderMapRef> shaders;};
 struct ShaderMapCandidate{
- ShaderGuid guid{};uint32_t offset=0,end=0;std::array<uint32_t,4>parameters{};std::vector<uint8_t> staticKey;
+ ShaderGuid guid{};uint32_t offset=0,end=0,tail=0;std::array<uint32_t,4>parameters{};std::vector<uint8_t> staticKey;
  std::vector<ShaderMapRef> shaders;std::vector<ShaderFactoryRef> factories;
 };
 struct MaterialShaderDirectory{
@@ -109,7 +109,7 @@ inline MaterialShaderDirectory index_actual_shader_directory(const PackageMetada
   };
   v.shaders=refs();auto nf=b.u32();require(nf<=128,"shader map factory count");
   for(uint32_t k=0;k<nf;++k){auto r=refs();auto name=resource_name(m,b);require(!name.instance,"shader factory name");out.factoryTypes.insert(name.atom);v.factories.push_back({name,std::move(r)});}
-  require(b.p<=v.end-at,"shader map reference endpoint");at=v.end;out.maps.emplace(v.guid,std::move(v));
+  require(b.p<=v.end-at,"shader map reference endpoint");v.tail=uint32_t(at+b.p);at=v.end;out.maps.emplace(v.guid,std::move(v));
  }
  require(at==eof,"shader map table EOF");return out;
 }
