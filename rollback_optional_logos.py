@@ -100,5 +100,5 @@ def run(preflight):
 if __name__=='__main__':
     if sys.argv[1:]==['--stage']:stage()
     elif sys.argv[1:]==['--preflight']:run(True)
-    elif not sys.argv[1:]:run(False)
+    elif not sys.argv[1:]:raise SystemExit('Superseded: startup flags already skip optional logos. No game launched.')
     else:raise SystemExit('Unknown argument')
