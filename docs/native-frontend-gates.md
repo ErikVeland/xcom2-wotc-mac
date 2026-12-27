@@ -883,3 +883,86 @@ Resources not in the direct StaticMesh subset, imported mesh resources,
 nested structures and all unqualified native tails remain unresolved.
 The 62,278 positions and 59,799 triangles are real retained visible
 asset geometry, not a rendered or playable game/menu.
+
+### Actual world-space static subset submitted to native Metal
+
+The installed actor update path is now tied to native binary evidence:
+AActor::UpdateComponentsInternal → actual matrix helper at
+0x10001e8c0 → UActorComponent::UpdateComponent. Native
+UPrimitiveComponent::SetParentToWorld and SetTransformedToWorld
+provide component-parent matrix multiplication and absolute-transform
+flag branches. FGlobalMath initializes 16,384 sinf values (float
+argument from index×2×pi/16384), with original rotator table indexing
+(angle >> 2) & 0x3fff, and cosine offset +0x4000. Constructor, field
+offset/scale/default/transform operation evidence is captured in 68
+installed dyld symbols and 71 pinned instruction ranges, no original
+native code execution.
+
+The selected scene only includes actual actor classes
+Engine.StaticMeshActor and XComGame.XComLevelActor whose serialized
+map actor archetype is zero, actual component class is StaticMeshComponent
+and whose component template import corresponds to the exact class
+CDO-owned StaticMeshComponent0. Class CDO inheritance and the actual
+XComLevelActor template inherited from Engine.StaticMeshActor are
+applied. Explicit scale / vector-scale defaults are required from
+actual CDO tags; omitted zero transform fields use the witnessed
+zero-fill constructor/default profile. Stored locations, rotations
+and scale overrides are decoded from actual tagged state. Unbased,
+nonhidden and non-absolute-transform instances only; other classes
+and dynamic/based archetypes are withheld, not guessed.
+
+Original native actor/component matrix reconstruction runs on ARM64
+and Rosetta; each stored actor input, every transformed matrix, and
+world bounds match the independent Python oracle (1e-6 relative /
+0.001 absolute float tolerance, no bit-exact libm claim):
+XComShell 26 actual stationary instances, 6 withheld; world AABB
+(-307707.875,-308035.875,-148.989)–(305569.875,308723.875,224470.922).
+XPACK_Shell_Intro 56 stationary instances, 6 withheld; world AABB
+(-288,-92.326,-148.989)–(910.669,572.326,532).
+The six external mesh references in XComShell remain separately
+unresolved, not part of the direct-local subset.
+
+An ARM64 Objective-C++ offscreen Metal diagnostic uses the exact
+cooked packed positions / uint16 index bytes uploaded per local mesh
+and the reconstructed per-instance transform matrix. Native Metal
+vertex and depth-rendered triangle submission completed on Apple M4
+Pro; no game launch, window, input or audio. Inspection camera and
+neutral derivative face shading are intentionally diagnostic. There
+are no game material shaders/textures/lighting or authentic camera
+state. The inspection camera excludes only extreme-size skyline
+geometry to prevent a flat occluded frame; these remain retained
+actual instances and are not asserted invisible in the game.
+
+Actual locally saved 1280×720 output (not game screenshots or menu):
+- xcomshell-static-diagnostic.png: 22 draws, 4 oversized
+  inspection-excluded instances, 13,367 submitted triangles, 229,110
+  uploaded bytes, 160,057 non-background pixels. PNG SHA256
+  6152f6477fb9f6f1453218b9184bee22f5be2e51bca059947e6f85a7970be3c7.
+  Visual inspection: actual street geometry and streetlights.
+- xpack_shell_intro-static-diagnostic.png: 56 draws, zero inspection
+  exclusions, 51,620 submitted triangles, 720,852 uploaded bytes,
+  338,219 non-background pixels. PNG SHA256
+  a7854c4a078beb4dc2f46fb1ab28412fc78de8f88454a91f827791b88aa5ee44.
+  Visual inspection: actual roof/floor, columns, incubation-room
+  equipment from the installed map.
+
+Final one-frame observed GPU command duration 0.0795ms / 0.0860ms,
+including no full game rendering features. Cold diagnostic
+allocation/compile/render/PNG total 357.5ms / 294.7ms. These are
+isolated diagnostic receipts, NOT actual game or full scene frame rate.
+Earlier repeat PNG hashes match exactly although timing varied.
+
+Reproduce the CPU probe with tests/wotc_static_scene_actual.cpp and
+tools/inspect_static_scene.py <cooked root> <private decoder> <probe>.
+Build its .mm counterpart using clang++ -std=c++20 -O2
+-ffp-contract=off -fobjc-arc -Isrc -arch arm64 and Metal, Foundation,
+CoreGraphics and ImageIO frameworks; supply the isolated destination
+directory as the oracle's fourth argument. Rendered frames stay local
+and out of source control.
+
+Next actual scene gate is original material/texture/shader resources,
+visibility and component overrides (including six imported meshes),
+skeletal mesh animation, actual world actor/component instancing,
+runtime camera and menu scripts. This is executable native rendering
+of a real static map subset, not a complete original native scene,
+playable executable, or main menu.
