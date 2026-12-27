@@ -120,3 +120,76 @@ reference; no third-party source was copied or linked into the reader.
 Next: qualify class-tail defaults, property metadata/type-specific bodies,
 exact import paths, then instruction-level bytecode semantics and native
 runtime binding. Real frontend rendering/state execution remains unverified.
+
+## Exact physical-owner candidate paths
+The standalone alias table is explicitly limited to seven known runtime
+package names with qualified matching files. A merged root is accepted only
+as a top-level exported object whose class reference is a direct Core.Package
+class import (Core.Class signature). Import paths preserve exact name bytes
+and instance numbers; traversal is through positive exported children only.
+No filename suffix inference, case-normalization, package override winner or
+mod ordering is claimed.
+
+ARM64 and Rosetta matched independent Python exact physical-owner/path/class
+candidate vectors for all 7,508 import entries across the 37 qualified
+packages. Identical ordered SHA256:
+62091c914ec707547a8728d876570fc25314c8aa1a8093320dba5197305f64e8.
+- 4,864 imports have candidate paths: 3,214 have one exact-class physical
+  candidate; 74 have competing physical paths; 1,576 have only unverified-class
+  candidates (not resolved).
+- 227 have no exact child path; 185 are package root declarations.
+- All 2,232 structurally unsupported import chains have a positive export
+  as outer, not a negative import-only path. This is a concrete next
+  serialization/linker profile requirement, not missing assets by inference.
+- XComShell specifically has 219 candidate paths (38 unique exact-class,
+  13 competing, 168 unverified-class), 7 no-path imports, 15 root declarations
+  and 196 positive-export-outer paths.
+
+Both native architectures pass the synthetic merged-package/competing-owner,
+missing-path, and unsupported outer fixture. Retain all candidates and
+unsupported outcomes; even a unique exact-class result does not assert actual
+engine ownership until the mod-aware runtime import precedence is verified.
+No actual menu has been executed or constructed.
+
+## Real class default objects and observed typed tags
+Each of the eight actual frontend serialized class records ends in a positive
+default-object reference, matching the exact Default__ClassName export,
+top-level outer and ClassIndex of the class. Native ARM64 and Rosetta both
+match independent Python exact default records, tag name/instance/type, index,
+payload offset/extent, terminal None and complete payload SHA256.
+54 tags: 15 Bool, 11 Object, 12 String, 9 Float, 2 Int, 3 Name, 2 enum Byte.
+All eight records consumed exactly to EOF with no opaque/trailing record bytes.
+Both architecture ordered witness hash:
+71d1b65a114b6b7faf135109684c1907d3c64b7b3fa56ad9d824495ae9c7f3b4.
+Strict scalar size, exact FName/object references, bool inline encoding,
+enum-name and enum-value FName, bounded FString extent/terminal NUL.
+Complex/unobserved tags (arrays/structs) refused. No actual default values
+were printed or written to disk; only tag metadata and payload hashes. Seven
+synthetic rejection tests and default-reference/valid-tag fixture passed on
+both architectures. This is a bounded real object-state input profile, not
+object construction, property inheritance/config overrides, script VM,
+native methods or graphics/UI implementation. Those remain needed.
+
+## First actual startup instruction envelopes
+The four real script records XComStartupGameInfo::InitGame/PendingMatch
+and XComMainMenuGame::InitGame/PendingMatch pass a strictly bounded native
+instruction-envelope parser and independent Python parser on both architectures.
+Each InitGame is 19 serialized / 31 memory bytes, 7 tokens, 3 validated object
+references (including a genuine out-variable field); each PendingMatch is
+37/37 bytes, 5 tokens, one validated name ref and one label. Both actual state
+label tables begin after opcode at memory 11, state header offset 12; label
+target zero is a verified instruction boundary before the table, sentinel
+65535 and terminal EndOfScript are exact. Aggregate 112 serialized /
+136 memory bytes, 24 tokens, 6 object references, 2 name references, 2 labels,
+zero direct native calls in these four envelopes. Byte-identical ordered
+independent witness SHA256:
+11e037fda783966859ba74f52fc3a1f7563cfb4ca18e55b3cd05e18a4aa51266.
+Both architecture 6 malformed instruction fixtures pass (including refusal of
+unsupported native opcodes and labels targeting table data). These are static
+instruction boundaries, reference and call-expression nesting checks only;
+neither expressions nor dispatch were executed. The larger 201-function
+frontend method corpus has not been opcode-qualified. No virtual call
+resolution, native binding, call frames, state transition runtime, or genuine
+menu UI execution. Next gate: qualify called superclass/methods and build
+bounded VM semantics plus real UObject state transitions, preserving native
+service boundaries rather than substituting a menu mock.
