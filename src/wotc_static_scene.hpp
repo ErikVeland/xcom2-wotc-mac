@@ -7,7 +7,7 @@
 namespace xcom_native {
 using SceneMatrix=std::array<float,16>; // UE row vectors; translation row 3
 using SceneRotator=std::array<int32_t,3>;
-struct SceneTransform {ModelVector location{},pivot{},scale3D{1,1,1};float scale=1;SceneRotator rotation{};bool hidden=false,based=false,absolute=false,haveLocation=false,haveScale=false,haveScale3D=false;};
+struct SceneTransform {ModelVector location{},pivot{},scale3D{1,1,1};float scale=1;SceneRotator rotation{};bool hidden=false,based=false,absolute=false,haveLocation=false,haveScale=false,haveScale3D=false,forceLPV=false;};
 struct StaticSceneInstance {int32_t actor=0,component=0,mesh=0;SceneTransform actorTransform{},componentTransform{};SceneMatrix world{};};
 struct StaticScene {std::vector<StaticSceneInstance> instances;size_t skipped=0;ModelVector lower{},upper{};};
 inline float cooked_sin(int32_t angle){uint32_t i=(uint32_t(angle)>>2)&0x3fff;return std::sin(float((double(i)*2.0*std::numbers::pi)*0.00006103515625));}
@@ -36,6 +36,7 @@ inline void apply_scene_tag(SceneTransform&t,const std::string&name,const std::s
  else if(actor&&name=="PrePivot")t.pivot=vec();
  else if(name==(actor?"bHidden":"HiddenGame"))t.hidden=boolean();
  else if(actor&&name=="Base"){require(kind=="ObjectProperty"&&value.size()==4,"scene base ref");t.based=c.i32()!=0;}
+ else if(!actor&&name=="bForceLPVBilinearFiltering")t.forceLPV=boolean();
  else if(!actor&&(name=="AbsoluteTranslation"||name=="AbsoluteRotation"||name=="AbsoluteScale"||name=="bAbsoluteTranslation"||name=="bAbsoluteRotation"||name=="bAbsoluteScale"))t.absolute|=boolean();
 }
 inline void parse_scene_tags(SceneTransform&t,const PackageMetadata&m,std::span<const uint8_t> bytes,size_t prefix,bool actor,size_t tail){

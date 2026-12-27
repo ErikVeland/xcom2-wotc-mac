@@ -94,6 +94,7 @@ inline std::string texture_cache_file(const std::string& token){
  if(token=="World-a_XPACK_")return "world-a_xpack_.tfc";
  if(token=="Textures_XPACK_")return "textures_xpack_.tfc";
  if(token=="Lighting")return "lighting.tfc";
+ if(token=="Lighting_XPACK_")return "lighting_xpack_.tfc";
  if(token=="World")return "world.tfc";
  throw std::invalid_argument("unqualified TextureFileCacheName");
 }

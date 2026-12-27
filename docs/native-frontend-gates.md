@@ -1283,3 +1283,66 @@ game process untouched. 112 exact original binary exports and
 130 pinned ranges. Reproduce with native ARM64
 tests/wotc_dx_rsm_actual.mm and tools/inspect_dx_rsm.py, using
 the original local package/TFC data and existing private decoder.
+
+### Native original opaque base-pass, five diagnostic render targets
+
+The selected original compiled no-lightmap/no-sky/no-translucent-FOW
+floor pixel shader is now translated and executed on Metal with its
+exact 67 arithmetic/sample instructions. Its eight constant register
+reads are qualified against the original native code and actual
+material expression/default/override witnesses. The original viewport
+constructor's default unmasked flag pair and original opaque ambient
+setter establish the declared (0,0,0,1) ambient/sky value; this does
+not assert that a live engine's viewport has identical dynamic flags.
+The original component LPV filtering property is inherited from its
+real source classes/templates and copied into the primitive scene
+flag. Unknown contexts or component policies fail closed.
+
+The selected material uses five actual source textures, including the
+original BC5 fallback normal and source detail normal. There are 46
+resident original mip levels across the five textures; two source
+chains stop before the mathematical full count. No missing mip is
+synthesised. Source bytes and mip payloads are checked independently.
+The original vertex shader feeds the original pixel shader varyings
+with original interpolation declarations. Compute diagnostics compare
+52 source vertex probes using explicit mip 0; real fragment draws use
+implicit derivative sampling with original zero sample bias. Native
+floating-point attachments are diagnostic readbacks, not a claim
+about the original GBuffer formats, light rendering or compositing.
+
+Observed ARM64 Apple M4 Pro result:
+* 10 actual source floor instances, 32 triangles, authored camera
+  20,744 pixels, alternate diagnostic camera 18,884 pixels.
+* Independent BC sampling max abs 0.002714; original token arithmetic
+  vs GPU outputs max abs 6.20e-8; end-to-end independent source BC
+  plus original pixel max abs 0.003337.
+* Single GPU command receipts 0.4285ms and 1.0161ms respectively;
+  not a full engine benchmark.
+* 120 original binary export identities and 141 exact pinned native
+  ranges, including primitive LPV flag and opaque ambient setter.
+
+Reproduce with tests/wotc_dx_basepass_actual.mm and
+tools/inspect_dx_basepass.py using authorized installed source packages
+and the separate private decoder. Ten PNGs (five per camera) expose
+raw target outputs. They are not the final lit scene or the menu.
+
+### Genuine shell-camera activation path (not yet executed)
+
+Actual XComGame.XComShell.Running state export 96587, stored script
+301 bytes, memory 393 bytes, contains a virtual DoRemoteEvent call at
+stored script offset 210 with the actual ShellMenuReady NameConst at
+219 and an empty optional parameter before EndFunctionParms. The
+actual XComGameReplicationInfo.DoRemoteEvent function declaration is
+export 92562. The same state contains GetMapManager, IsStreamingComplete,
+HideLoadingScreen, then Show and DelayedClearCameraFade calls/names.
+The authored map's real Main_Sequence (8109) connects remote event
+ShellMenuReady (8108) to ToggleCinematicMode (8103), then camera
+transition Interp (8097), Completed to looping ShellCameraLoop
+Interp (8094); the existing authored Cam1 witness is its camera track.
+A separate StartCharacterPool remote event (8107) starts fade-down
+Interp 8095, Completed to the loop's Stop input. These are exact
+serialized source links, not a substitute event dispatcher or an
+execution receipt. Next gates: actual world/streaming and latent-state
+execution, remote event dispatch and Matinee activation; deferred
+GBuffer lighting/composition, skeletal animation and Scaleform UI
+remain unimplemented.

@@ -26,7 +26,7 @@ def parse_pixel(code):
    elif mode==1:sel=tuple((a>>(4+2*i))&3 for i in range(4))
    else:assert mode==2;sel=((a>>4)&3,)*4
    return kind,reg,sel,modifier
-  dst=operand(True);args=[operand() for _ in range({0:2,49:2,50:3,51:2,54:1,55:3,56:2,74:4}[op])];assert p==end;out.append((op,sat,dst,args))
+  dst=operand(True);args=[operand() for _ in range({0:2,15:2,16:2,49:2,50:3,51:2,52:2,54:1,55:3,56:2,68:1,74:4,75:1}[op])];assert p==end;out.append((op,sat,dst,args))
  return out
 def evaluate_pixel(ins,v,samples):
  r=[[0.]*4 for _ in range(3)];o=[[0.]*4];c={(0,43):[0,0,0,1],(0,45):[1,1,1,0],(2,3):[0,0,0,1]}
