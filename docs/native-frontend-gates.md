@@ -96,3 +96,27 @@ name does not prove every required child export is present, or that an owner
 wins precedence; a matching standalone filename is weaker still.
 The full private root/candidate audit remains in Games scratch, not in the
 source repository. No game content saved, no game execution.
+
+## Actual serialized frontend fields
+Native ARM64 and Rosetta field chains independently matched Python
+wrapper/metadata/serialized-record oracles for eight actual XComGame classes:
+XComStartupGameInfo, XComMainMenuGame, XComMainMenuGameInfoNativeBase,
+XComGameInfo, XComShell, UIShell, UIScreen and UIPanel. The direct and nested
+function/state field chains cover 643 actual field exports, including 201
+functions, four states and property declarations/parameters. 24,743 actual
+serialized script bytes were bounded but not interpreted, disassembled,
+written, or executed. Every payload hash, object/sibling/child reference,
+metadata superclass, function structure extent, state function-map extent,
+and nested UField list matches the independent parser, with identical ordered
+witness SHA256 32c06fcc155a6c0e3f26c20905bfc9beac899e5c25c93d728a996fd9001145c3.
+The observed profile accepts only None-tagged field preambles, matching
+owner/child/super revisions, null script text/cpp text, exact 15-byte function
+tails and bounded state maps. Unsupported variants fail closed. Class-specific
+tail data and property-specific type bodies remain opaque. Actual script
+bytecode memory vs serialized sizes differ: Startup InitGame 31/19 bytes;
+PendingMatch 37/37 bytes. These are evidence of serialization only, not a VM.
+Reference discussion used the local pinned MIT UELib source as a format
+reference; no third-party source was copied or linked into the reader.
+Next: qualify class-tail defaults, property metadata/type-specific bodies,
+exact import paths, then instruction-level bytecode semantics and native
+runtime binding. Real frontend rendering/state execution remains unverified.

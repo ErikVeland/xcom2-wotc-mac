@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Read-only private test. Independently verify actual field chain, script extent
+and function/state prefixes from exact installed xcomgame wrapper bytes.
+No raw game bytes retained. External codec reference, same for both readers."""
+import collections,hashlib,struct,subprocess,sys,pathlib
+path,reader,decoder=map(pathlib.Path,sys.argv[1:])
+profile='(version 1)(allow default)(deny network*)(deny file-write*)(deny file-read* (subpath "/Users/veland") (subpath "/Volumes/Media") (subpath "/Volumes/Games/SteamLibrary"))'
+with path.open("rb") as f:
+ magic,bs,packed,raw=struct.unpack("<4I",f.read(16));assert magic==0x9e2a83c1 and bs==2097152
+ table=list(struct.iter_unpack("<II",f.read(8*((raw+bs-1)//bs)))); offsets=[];p=f.tell()
+ for c,u in table:offsets.append(p);p+=c
+ assert p==path.stat().st_size and sum(c for c,u in table)==packed and sum(u for c,u in table)==raw
+ cache=collections.OrderedDict()
+ def block(i):
+  if i not in cache:
+   c,u=table[i];f.seek(offsets[i]);b=f.read(c);assert len(b)==c and c!=u
+   q=subprocess.run(["/usr/bin/sandbox-exec","-p",profile,str(decoder),str(u)],input=b,capture_output=True,timeout=8)
+   assert q.returncode==0 and len(q.stdout)==u;cache[i]=q.stdout
+   if len(cache)>4:cache.popitem(last=False)
+  cache.move_to_end(i);return cache[i]
+ def read(off,n):
+  assert 0<=off<=raw-n and 0<=n<=16*1024**2;out=bytearray()
+  while n:
+   i,k=divmod(off,bs);b=block(i);take=min(n,len(b)-k);assert take>0;out.extend(b[k:k+take]);off+=take;n-=take
+  return out
+ h=struct.unpack_from("<I",read(0,12),8)[0];header=read(0,h)
+ def name(off):
+  n=struct.unpack_from("<i",header,off)[0];w=2 if n<0 else 1;end=off+4+abs(n)*w;assert 0<abs(n)<=1025 and end<=h and not any(header[end-w:end])
+  return header[off+4:end-w].decode("utf-16-le" if w==2 else "latin-1"),end
+ _,p=name(12);_,nn,no,ne,eo,ni,io,dep,*_=struct.unpack_from("<I11i",header,p);names=[];p=no
+ for _ in range(nn):n,p=name(p);names.append(n);p+=8
+ assert p==io
+ imports=[names[struct.unpack_from("<i",header,io+28*i+20)[0]] for i in range(ni)]
+ exports=[];children=collections.defaultdict(set);p=eo
+ for i in range(ne):
+  cl,sup,outer,n,instance,arch=struct.unpack_from("<6i",header,p);size,off,flags,net=struct.unpack_from("<4i",header,p+32)
+  exports.append((names[n],cl,sup,outer,size,off));children[outer].add(i+1);p+=68+4*net
+ assert p==dep
+ def obj(n):return exports[n-1][0] if n>0 else imports[-n-1] if n<0 else "None"
+ def field(r):
+  name,cl,sup,outer,size,off=exports[r-1];kind=obj(cl);z=read(off,size)
+  base=4 if not cl else 12
+  if cl:
+   n,i=struct.unpack_from("<ii",z,4);assert names[n]=="None" and not i
+  nxt=struct.unpack_from("<i",z,base)[0];assert not nxt or nxt in children[outer]
+  super_=child=so=mem=data=count=token=flags=0;tail=base+4
+  if not cl or kind in ("Function","State"):
+   nxt,super_,scriptText,child,cppText,line,textpos,mem,data=struct.unpack_from("<9i",z,base)
+   assert super_==sup and not scriptText and not cppText and (not child or child in children[r]) and 0<=data<=mem
+   so=base+36;tail=so+data;assert tail<=size
+   if kind=="Function":
+    assert size-tail==15;token,prec,flags,n,i=struct.unpack_from("<HBIii",z,tail);assert 0<=n<nn and i>=0
+   else:
+    count=struct.unpack_from("<i",z,tail+10)[0];assert 0<=count<=2048 and tail+14+12*count<=size
+    for i in range(count):
+     n,instance,ref=struct.unpack_from("<3i",z,tail+14+i*12);assert 0<=n<nn and instance>=0 and ref>0 and obj(exports[ref-1][1])=="Function"
+    if kind=="State":assert tail+14+12*count==size
+  line=f"F {r} {name} {kind} {size} {nxt} {super_} {child} {so} {mem} {data} {tail} {size-tail} {count} {token} {flags} "+hashlib.sha256(z).hexdigest()
+  return line,nxt,child,kind,data,token
+ expected=[];totals=collections.Counter();selected={"XComStartupGameInfo","XComMainMenuGame","XComMainMenuGameInfoNativeBase","XComGameInfo","XComShell","UIShell","UIScreen","UIPanel"}
+ def walk(owner,child,depth):
+  assert depth<=16;visited=set()
+  while child:
+   assert child not in visited;visited.add(child)
+   line,nxt,sub,kind,data,token=field(child);expected.append(line);totals[kind]+=1;totals["script_bytes"]+=data;totals["nonzero_native_token"]+=bool(token)
+   if kind in ("Function","State"):walk(child,sub,depth+1)
+   child=nxt
+  assert visited==children[owner]
+  expected.append(f"C {owner} {len(visited)}")
+  totals["fields"]+=len(visited)
+ for r in sorted(children[0]):
+  if obj(r) not in selected or exports[r-1][1]:continue
+  line,nxt,child,kind,data,token=field(r);expected.append(line);totals["classes"]+=1
+  walk(r,child,0)
+ expected.append(f"P {totals['classes']} {totals['fields']}")
+ pr=subprocess.Popen([str(reader),str(path)],stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+ try:
+  received=[]
+  while True:
+   line=pr.stdout.readline().decode().strip()
+   if not line:raise ValueError(pr.stderr.read().decode())
+   if line.startswith("D "):
+    flag,lo,po,u,c=map(int,line.split()[1:]);i=lo//bs;assert flag==65536 and lo==i*bs and po==offsets[i] and (c,u)==table[i]
+    b=pr.stdout.read(c);f.seek(po);assert b==f.read(c)
+    pr.stdin.write(b"OK\n"+block(i));pr.stdin.flush();continue
+   received.append(line)
+   if line.startswith("P "):break
+  assert received==expected
+  pr.stdin.close();assert pr.wait(timeout=10)==0
+  for l in received:print(l)
+  print("PASS",dict(totals))
+  print("ordered witness SHA256",hashlib.sha256("\n".join(received).encode()).hexdigest())
+ finally:
+  if pr.poll() is None:pr.kill();pr.wait()
