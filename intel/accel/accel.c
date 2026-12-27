@@ -315,6 +315,36 @@ static void save_text(const char *kind, uint64_t number, const char *body) {
     close(fd);
 }
 
+// Shader sources, kept so that a failed pipeline can be reported with the code of its fragment shader.
+static _Atomic(id) sources[4096];
+
+static void save_source(uint64_t number, const char *function) {
+    for (size_t i = 0; i < sizeof sources / sizeof *sources; i++) {
+        id source = atomic_load(&sources[i]);
+        if (!source) continue;
+        const char *body = text(source);
+        if (strstr(body, function)) {
+            save_text("fragment", number, body);
+            return;
+        }
+    }
+}
+
+// Metal rejects a shader that writes a colour into a whole-number target. Turn off writes to such
+// targets, so that the pipeline can still fill the others.
+static bool mask_integer_targets(id descriptor) {
+    id all = SEND(id)(descriptor, sel("colorAttachments"));
+    bool changed = false;
+    for (unsigned long i = 0; i < 8; i++) {
+        id one = SEND(id, unsigned long)(all, sel("objectAtIndexedSubscript:"), i);
+        unsigned long format = SEND(unsigned long)(one, sel("pixelFormat"));
+        if (format != 13 && format != 14) continue;  // R8Uint, R8Sint
+        SEND(void, unsigned long)(one, sel("setWriteMask:"), 0);
+        changed = true;
+    }
+    return changed;
+}
+
 static id new_pipeline(id self, SEL command, id descriptor, id *error) {
     (void)command;
     id local = NULL;
@@ -328,7 +358,14 @@ static id new_pipeline(id self, SEL command, id descriptor, id *error) {
             note("PIPELINE FAILED %llu vertex=%s fragment=%s: %.900s", (unsigned long long)n, function_name(descriptor, "vertexFunction"),
                  function_name(descriptor, "fragmentFunction"), text(local));
             save_text("pipeline", n, text(descriptor));
+            save_source(n, function_name(descriptor, "fragmentFunction"));
         }
+        id copy = SEND(id)(descriptor, sel("copy"));
+        if (mask_integer_targets(copy)) {
+            state = SEND(id, id, id *)(self, sel("newRenderPipelineStateWithDescriptor:error:"), copy, &local);
+            note(state ? "PIPELINE RESCUED %llu" : "PIPELINE NOT RESCUED %llu: %.900s", (unsigned long long)n, text(local));
+        }
+        SEND(void)(copy, sel("release"));
     }
     if (error) *error = local;
     return state;
@@ -340,7 +377,8 @@ static id new_library(id self, SEL command, id source, id options, id *error) {
     uint64_t start = now();
     id library = SEND(id, id, id, id *)(self, sel("newLibraryWithSource:options:error:"), source, options, &local);
     atomic_fetch_add_explicit(&library_ns, now() - start, memory_order_relaxed);
-    atomic_fetch_add_explicit(&libraries, 1, memory_order_relaxed);
+    uint64_t index = atomic_fetch_add_explicit(&libraries, 1, memory_order_relaxed);
+    if (index < sizeof sources / sizeof *sources) atomic_store(&sources[index], SEND(id)(source, sel("copy")));
     if (!library) {
         uint64_t n = atomic_fetch_add(&libraries_failed, 1);
         if (n < 200) {

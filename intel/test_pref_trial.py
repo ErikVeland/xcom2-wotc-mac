@@ -2,6 +2,7 @@
 import json
 import sqlite3
 import tempfile
+import time
 import unittest
 from hashlib import sha256
 from pathlib import Path
@@ -102,6 +103,20 @@ class Results(unittest.TestCase):
                    '10000004  60.0 /System/Library/WindowServer\n')
         self.assertEqual(pref_trial.busy(listing), [(10000003, 140.0, 'My App'), (10000001, 99.5, 'photolibraryd')])
         self.assertIn('photolibraryd', pref_trial.BACKGROUND)
+
+    def test_frame_times_are_split_by_phase(self):
+        text = ('2026-12-27 10:00:20.500 XCOM 2 WotC[1:2] metal-HUD: 1,900.0,5000.0,12.0,5.0,14.0,6.0\n'
+                'unrelated\n2026-12-27 10:01:00.100 XCOM 2 WotC[1:2] metal-HUD: 3,900.0,5000.0,60.0,9.0\n'
+                '2026-12-27 10:02:00.100 XCOM 2 WotC[1:2] metal-HUD: 4,900.0,5000.0,33.0,30.0\n')
+        log = '[0010.00] Log: Log file open, 12/27/26 10:00:10\n[0080.00] Log: --- LOADING MOVIE TIME: 30.0 sec ---\n'
+        zero = time.mktime((2026, 12, 27, 10, 0, 0, 0, 0, -1))
+        rows = pref_trial.frames(text)
+        self.assertEqual(rows[1], (zero + 20, 14.0, 6.0))
+        spans = pref_trial.phases(log, zero + 15, zero + 200)
+        self.assertEqual(spans, [('menu', zero + 15, zero + 50), ('loading', zero + 50, zero + 80), ('mission', zero + 80, zero + 200)])
+        summary = pref_trial.frame_summary(rows, spans)
+        self.assertEqual((summary['menu']['frames'], summary['menu']['fps']), (2, 76.9))
+        self.assertEqual((summary['loading']['over_50_ms'], summary['mission']['gpu_p50_ms']), (1, 30.0))
 
     def test_missing_log_gives_no_markers(self):
         with tempfile.TemporaryDirectory() as tmp:

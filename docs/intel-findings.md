@@ -41,7 +41,7 @@ Speeding up the game thread will therefore not raise the frame rate in these sce
 
 After a normal exit each run writes `result.json` with engine load markers and pipeline counts. `mtl.*` rows confirm that Metal ran. The Metal run shows Apple's performance HUD; OpenGL runs cannot, so compare frame rates with the Instruments capture.
 
-## Load-time accelerator (27 December 2026, no valid timing yet)
+## Load-time accelerator (27 December 2026)
 
 The first Metal run (`metal-01`) reached the menu and Erik reported a sustained 70 fps. It crashed while loading the Turn 2 save, after the map had loaded. The render thread was in `drawPrimitives:…baseInstance:`. The renderer ignores the error from `newRenderPipelineStateWithDescriptor:error:`, so a missing pipeline is the likely cause. The add-on records the real error.
 
@@ -82,4 +82,26 @@ Erik found macOS's `photolibraryd` using a lot of CPU just after the run. The sl
 
 The run did show that the engine makes about 127 million `realloc` calls before the menu, against 24 million `malloc` calls.
 
-Trials now end known macOS background work before launch, stop if anything else is busy, record what was busy during the run, and take two short stack samples.
+Trials now end known macOS background work before launch, stop if anything else is busy, and record what was busy during the run.
+
+### Fifth run: fast start, and Metal loads the save
+
+`fast-metal-05` used every part of the add-on, on a quieter Mac. It ran for 232 seconds, played a mission and quit normally. Runs 03 and 04 stopped before the game launched.
+
+| | Earlier runs | `fast-metal-05` |
+| --- | ---: | ---: |
+| Launch to the add-on loading | 17 to 21 s | 4.3 s |
+| Engine clock at the saves check | 58.6 to 74.3 s | 36.2 s |
+| Launch to menu ready | no fair baseline | about 55 s |
+| Map load, Turn 2 save | 8.7 to 10.3 s | 8.8 s |
+| Loading screen, Turn 2 save | 34.3 to 38.0 s | 31.4 s |
+
+This is one run. macOS had already cached most menu shaders: compiling 1,219 of them took 0.2 seconds, against 63 seconds in `fast-metal-02`. The control run, `control-01`, took 290 seconds to reach the menu while `assetsd` and `storekitd` were very busy, so it is not a baseline.
+
+Erik's observations: about 78 fps in the menu, a loading screen that still stutters below 30 fps, and missions at about 30 fps that feel far smoother than before, with better transitions between movement, shots and reaction scenes.
+
+- **Metal crash:** one pipeline out of 483 failed to build: `output of type float4 is not compatible with a MTLPixelFormatR8Uint color attachment`. The add-on skipped its only draw and the game carried on. An ignored failure like this is the likely cause of the `metal-01` crash. The add-on now also retries such a pipeline with writes to the whole-number target turned off. That retry has not run yet.
+- **Frame cap:** the engine settings that limit the frame rate are 62, 72 and 120 fps, so none explains 30 fps in missions.
+- **Threaded encoding:** Feral's Metal renderer can record commands on extra threads (`MetalUseThreadedEncoding`). It is off unless the preference exists (`0x185f350`). Whether it works or helps is untested.
+
+Metal runs now save the time of every frame and its GPU time (`frames.csv`), summarised for the menu, loading and mission. `Record a Mission.command` also takes regular stack samples, which slows the game a little, so its times are not comparable with other runs.

@@ -87,25 +87,75 @@ def quiet_the_mac():
     return left
 
 
-def observe(dest, proc, seen):
-    """While the game runs, note what else is busy, and take two short stack samples: one loading, one in the menu."""
-    ready = None
-    due = {'loading': 40, 'menu': None}
+def observe(dest, proc, seen, record):
+    """While the game runs, note what else is busy. When recording, also take a one-second stack sample every few seconds."""
+    (dest / 'Samples').mkdir(mode=0o700)
     clock = time.monotonic()
     while proc.poll() is None:
-        elapsed = time.monotonic() - clock
         for _, cpu, name in busy_now():
             if name != Path(EXE).name:
                 seen[name] = max(cpu, seen.get(name, 0))
-        log = dest / 'Accel/accel.log'
-        if ready is None and log.is_file() and 'ENGINE READY' in log.read_text(errors='replace'):
-            ready, due['menu'] = elapsed, elapsed + 60
-        for name, at in due.items():
-            if at is not None and elapsed >= at:
-                due[name] = None
-                subprocess.run(['/usr/bin/sample', str(proc.pid), '2', '-file', str(dest / f'{name}.sample.txt')],
-                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        time.sleep(10)
+        if record:
+            out = dest / 'Samples' / f'{time.monotonic() - clock:06.1f}.txt'
+            subprocess.run(['/usr/bin/sample', str(proc.pid), '1', '-file', str(out)],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        time.sleep(5)
+
+
+HUD_LINE = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+).*metal-HUD: ([\d.,]+)', re.M)
+
+
+def frames(text):
+    """(wall time, present interval ms, GPU ms) per frame, from the once-a-second lines of Apple's Metal HUD."""
+    out = []
+    for stamp, body in HUD_LINE.findall(text):
+        when = time.mktime(time.strptime(stamp[:19], '%Y-%m-%d %H:%M:%S'))
+        numbers = [float(x) for x in body.split(',') if x][3:]  # after frame number, graphics memory, process memory
+        out += [(when, interval, gpu) for interval, gpu in zip(numbers[::2], numbers[1::2])]
+    return out
+
+
+def hud_text(dest, started):
+    """The HUD logs to the console, which may be the game's own output or only the system log."""
+    text = (dest / 'game.log').read_text(errors='replace')
+    if HUD_LINE.search(text):
+        return text
+    return subprocess.run(['/usr/bin/log', 'show', '--start', started, '--info', '--predicate', 'eventMessage CONTAINS "metal-HUD:"'],
+                          capture_output=True, text=True, errors='replace').stdout
+
+
+def frame_summary(rows, phases):
+    """Frame pacing for each (name, start, end) phase in wall time."""
+    out = {}
+    for name, start, end in phases:
+        part = [x for x in rows if start <= x[0] < end and x[1] > 0]
+        if part:
+            intervals, gpu = sorted(x[1] for x in part), sorted(x[2] for x in part)
+            at = lambda values, q: round(values[min(len(values) - 1, int(q * len(values)))], 1)
+            out[name] = {'frames': len(part), 'fps': round(1000 * len(part) / sum(intervals), 1), 'p50_ms': at(intervals, .5),
+                         'p95_ms': at(intervals, .95), 'p99_ms': at(intervals, .99), 'over_50_ms': sum(x > 50 for x in intervals),
+                         'gpu_p50_ms': at(gpu, .5), 'gpu_p95_ms': at(gpu, .95)}
+    return out
+
+
+def phases(log, ready, end):
+    """Menu, loading and mission windows in wall time. The engine log ties its own clock to the wall once, when it opens."""
+    opened = re.search(r'\[(\d+\.\d+)\] Log: Log file open, (\S+ \S+)', log)
+    movie = re.search(r'\[(\d+\.\d+)\].*LOADING MOVIE TIME: (\d+\.\d+) sec', log)
+    if not (opened and movie and ready):
+        return [('menu', ready, end)] if ready else []
+    zero = time.mktime(time.strptime(opened.group(2), '%m/%d/%y %H:%M:%S')) - float(opened.group(1))
+    loaded = zero + float(movie.group(1))
+    begun = loaded - float(movie.group(2))
+    return [('menu', ready, begun), ('loading', begun, loaded), ('mission', loaded, end)]
+
+
+def write_frames(dest, started, wall, accel_log):
+    rows = frames(hud_text(dest, started))
+    (dest / 'frames.csv').write_text('wall_s,interval_ms,gpu_ms\n' + ''.join(f'{a - wall:.0f},{b},{c}\n' for a, b, c in rows))
+    log = dest / DATA / 'Logs/Launch.log'
+    ready = accel_log.get('engine_ready_s') and wall + accel_log.get('code_started_s', 0) + accel_log['engine_ready_s']
+    return frame_summary(rows, phases(log.read_text(errors='replace') if log.is_file() else '', ready, time.time()))
 
 
 def disk_floor():
@@ -222,7 +272,7 @@ def pipelines(dest):
         con.close()
 
 
-def launch(dest, variant, hud, preflight, accel=()):
+def launch(dest, variant, hud, preflight, accel=(), record=False):
     # Imported here because the module reads macOS-only receipts at import time.
     from run_trial import ORIGINAL, ORIGINAL_SAVE, PREFLIGHT, R
     originals = lambda: sha(ORIGINAL) == R['source_game_sha256'] and sha(ORIGINAL_SAVE) == SAVE_HASH
@@ -231,7 +281,7 @@ def launch(dest, variant, hud, preflight, accel=()):
     env = {k: v for k, v in os.environ.items() if not k.startswith(('DYLD_', 'MTL_'))}
     env.update(HOME=str(dest / 'Home'), CFFIXED_USER_HOME=str(dest / 'Home'), TMPDIR=str(dest / 'Tmp') + '/')
     if hud:
-        env['MTL_HUD_ENABLED'] = '1'
+        env.update(MTL_HUD_ENABLED='1', MTL_HUD_LOG_ENABLED='1')
     box = ['/usr/bin/sandbox-exec', '-f', str(dest / 'sandbox.sb')]
     subprocess.run(box + ['/usr/bin/python3', '-B', '-c', PREFLIGHT, str(TRIAL / 'IsolationCanary')], env=env, check=True)
     command = [str(dest / EXE)]
@@ -253,15 +303,16 @@ def launch(dest, variant, hud, preflight, accel=()):
         proc = subprocess.Popen(box + command, env=env, cwd=str(dest), stdout=log, stderr=subprocess.STDOUT)
         (dest / 'running.json').write_text(json.dumps({'pid': proc.pid}))
         busy_during = {}
-        threading.Thread(target=observe, args=(dest, proc, busy_during), daemon=True).start()
+        threading.Thread(target=observe, args=(dest, proc, busy_during, record), daemon=True).start()
         status = proc.wait()
     prefs = (dest / PREF).read_bytes()
+    accel_log = accelerator_log(dest, wall) if accel else {}
     result = {
         'run': dest.name, 'variant': variant, 'accel': list(accel), 'hud': hud, 'started': started, 'exit': status,
         'busy_before': busy_before, 'busy_during': dict(busy_during),
         'seconds': round(time.monotonic() - clock, 1), **engine_markers(dest, wall), 'pipelines': pipelines(dest),
         'preferences_after': {name: values(prefs, path).get(name) for path, name, _, _ in VARIANTS[variant]},
-        **(accelerator_log(dest, wall) if accel else {}),
+        **accel_log, 'recorded': record, 'frames': write_frames(dest, started, wall, accel_log) if hud else {},
         'crash_report': status != 0 and save_crash_report(dest, wall),
         'originals_unchanged': originals(), 'save_unchanged': sha(dest / SAVE) == SAVE_HASH,
     }
@@ -305,6 +356,7 @@ def main():
     p.add_argument('variant', nargs='?', choices=sorted(VARIANTS))
     p.add_argument('--preflight', action='store_true')
     p.add_argument('--hud', action='store_true', help="show Apple's Metal performance HUD")
+    p.add_argument('--record', action='store_true', help='take regular stack samples, which slows the game a little')
     p.add_argument('--accel', default='', help='comma-separated: ' + ', '.join(ACCEL_PARTS))
     p.add_argument('--name', help='run folder name, defaults to the variant')
     p.add_argument('--capture', action='store_true')
@@ -327,7 +379,7 @@ def main():
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         print(f'Preparing a fresh isolated copy for "{name}". Please wait for LAUNCH.', flush=True)
         dest = stage(a.variant, name)
-        launch(dest, a.variant, a.hud, a.preflight, accel)
+        launch(dest, a.variant, a.hud, a.preflight, accel, a.record)
 
 
 if __name__ == '__main__':
