@@ -336,3 +336,17 @@ Design gates:
    not prove original native runtime behavior.
 5. Genuine instance construction/config application and state initialization
    remain prerequisites to executing the real arbitration conditional.
+
+The option branch-target audit is stronger than generic token bounds: all 11
+actual destinations match top-level statement starts. Typed formal metadata
+was independently read, including GrabOption Options/Result out strings,
+GetKeyValue Key/Value out strings, and typed return slots. Every actual InStr
+call includes three EmptyParm optional slots (bSearchFromRight, bIgnoreCase,
+StartPos), every Mid call includes one EmptyParm optional Count. Actual Core
+native declaration stubs contain only Nothing placeholders followed by
+NativeParm object references, not the default values or native implementations.
+InStr 30/50 stored/memory, Mid 18/30, Clamp 17/29. Thus optional default
+behavior cannot honestly be recovered from these package declarations alone.
+This narrows the original-native verification scope. No assumptions about
+case behavior, default search position, omitted substring count or arithmetic
+edge semantics were installed as verified native implementations.

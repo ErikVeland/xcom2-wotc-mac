@@ -133,7 +133,7 @@ default=config(root/"xcomgame"/"config"/"defaultgame.ini","installed DefaultGame
 generated=config(generated_config,"isolated generated XComGame.ini")
 assert ("Engine.GameInfo","MaxPlayers","16") in base and ("Engine.GameInfo","MaxPlayers","16") in generated
 assert ("Engine.GameInfo","DefaultGame","XComGame.XComStartupGameInfo") in default and ("Engine.GameInfo","DefaultGame","XComGame.XComStartupGameInfo") in generated
-core=child((0,0),"Object","Class");native={}
+core=child((0,0),"Object","Class");native={};native_refs={}
 s=sources[0]
 for r,(outer,n,cl) in s.ex.items():
  if outer!=core[1] or kind(0,r)!=(ansi("Core"),ansi("Function")):continue
@@ -142,10 +142,32 @@ for r,(outer,n,cl) in s.ex.items():
  data=struct.unpack_from("<i",b,44)[0];tail=48+data
  if data>=0 and tail+15==len(b):
   index=struct.unpack_from("<H",b,tail)[0]
-  if index:native.setdefault(index,[]).append(qualified((0,r)))
+  if index:native.setdefault(index,[]).append(qualified((0,r)));native_refs.setdefault(index,[]).append((0,r))
+def formal_layout(r):
+ s=sources[r[0]];b=s.payload(r[1]);ref=struct.unpack_from("<i",b,24)[0];fields=[];seen=set()
+ while ref:
+  assert ref not in seen;seen.add(ref);outer,name,cl=s.ex[ref];body=s.payload(ref);nxt,dim,flags=struct.unpack_from("<iiQ",body,12)
+  assert outer==r[1] and dim==1 and len(body)>=28
+  fields.append((symbol(name),symbol(kind(r[0],ref)[1]),hex(flags),bool(flags&0x80),bool(flags&0x100),bool(flags&0x400)))
+  ref=nxt
+ return fields
+for index in (122,123,124,126,127,128,146,153,251):
+ assert len(native_refs[index])==1
+ r=native_refs[index][0];print("native declaration",index,qualified(r),"formal layout",formal_layout(r))
+# Native stub parameter references and placeholders are not native code or
+# proof of optional argument default values.
+for index in (126,127,251):
+ r=native_refs[index][0];src=sources[r[0]];b=src.payload(r[1]);memory,data=struct.unpack_from("<ii",b,40);z=b[48:48+data];p=0;mem=0;ops=[];formals=[]
+ while p<len(z):
+  op=z[p];p+=1;mem+=1;ops.append(op)
+  if op in (0x29,0x3a):
+   ref=struct.unpack_from("<i",z,p)[0];p+=4;mem+=8;assert ref>0;formals.append(qualified((r[0],ref)))
+  elif op not in (0x0b,0x53,0x15,0x25,0x26,0x27,0x28,0x4a):raise ValueError("unqualified native stub")
+ assert mem==memory and ops[-1]==0x53
+ print("native stub",qualified(r),"stored/memory",p,mem,"Nothing placeholders",ops.count(0x0b),"parameter refs",formals)
 for methodname in ("GetIntOption","ParseOption","GrabOption","GetKeyValue"):
  r=method(engine,methodname);assert r
- s=sources[r[0]];b=s.payload(r[1]);memory,data=struct.unpack_from("<ii",b,40);z=b[48:48+data];p=0;mem=0;ops=collections.Counter();calls=[];targets=[];bounds=set()
+ s=sources[r[0]];b=s.payload(r[1]);memory,data=struct.unpack_from("<ii",b,40);z=b[48:48+data];p=0;mem=0;ops=collections.Counter();calls=[];targets=[];bounds=set();statement_bounds=set();call_shapes=[]
  def read(n,m=None):
   global p,mem
   assert p+n<=len(z);v=z[p:p+n];p+=n;mem+=n if m is None else m;return v
@@ -157,19 +179,25 @@ for methodname in ("GetIntOption","ParseOption","GrabOption","GetKeyValue"):
  def fname():
   i,num=struct.unpack("<ii",read(8));assert 0<=i<len(s.names);return symbol((s.names[i],num))
  def args(depth):
-  while z[p]!=0x16:expr(depth+1)
-  bounds.add(mem);read(1);ops[0x16]+=1
+  count=0;empty=0
+  while z[p]!=0x16:
+   empty+=int(z[p]==0x4a);count+=1;expr(depth+1)
+  bounds.add(mem);read(1);ops[0x16]+=1;return count,empty
  def expr(depth=0):
   global p,mem
-  assert depth<=24;bounds.add(mem);op=read(1)[0];ops[op]+=1
+  assert depth<=24;bounds.add(mem)
+  if depth==0:statement_bounds.add(mem)
+  op=read(1)[0];ops[op]+=1
   if op in (0,1,2,3,0x20,0x48,0x3a):ref()
   elif op in (4,0x2d,0x51):expr(depth+1)
   elif op==0x0f:expr(depth+1);expr(depth+1)
   elif op in (6,7):
    target=struct.unpack("<H",read(2))[0];targets.append(target)
    if op==7:expr(depth+1)
-  elif op==0x1c:calls.append(ref());args(depth)
-  elif op in (0x1b,0x37):calls.append(fname());args(depth)
+  elif op==0x1c:
+   target=ref();calls.append(target);shape=args(depth);call_shapes.append((target,shape))
+  elif op in (0x1b,0x37):
+   target=fname();calls.append(target);shape=args(depth);call_shapes.append((target,shape))
   elif op==0x21:fname()
   elif op==0x1f:
    end=z.index(0,p);read(end-p+1)
@@ -178,10 +206,10 @@ for methodname in ("GetIntOption","ParseOption","GrabOption","GetKeyValue"):
   elif op==0x38:cast=read(1)[0];calls.append("primitive cast "+hex(cast));expr(depth+1)
   elif op in (8,11,0x17,0x25,0x26,0x27,0x28,0x2a,0x53,0x4a):pass
   elif op>=0x60:
-   index=op if op>=0x70 else ((op-0x60)<<8)|read(1)[0];assert len(native.get(index,[]))==1;calls.append("native "+str(index)+":"+native[index][0]);args(depth)
+   index=op if op>=0x70 else ((op-0x60)<<8)|read(1)[0];assert len(native.get(index,[]))==1;target="native "+str(index)+":"+native[index][0];calls.append(target);shape=args(depth);call_shapes.append((target,shape))
   else:raise ValueError("unsupported opcode "+hex(op))
  while p<len(z):expr()
- assert p==data and mem==memory and all(t in bounds for t in targets)
- print("option method",qualified(r),"stored/memory",p,mem,"branches",len(targets),"token kinds",len(ops),"sha",hashlib.sha256(z).hexdigest(),"symbolic calls",calls)
+ assert p==data and mem==memory and all(t in bounds and t in statement_bounds for t in targets)
+ print("option method",qualified(r),"stored/memory",p,mem,"branches",len(targets),"token kinds",len(ops),"sha",hashlib.sha256(z).hexdigest(),"symbolic calls",calls,"formal layout",formal_layout(r),"call args/empty counts",call_shapes)
 for s in sources:s.f.close()
 print("PASS inspection-only actual baseline/config and option envelope; no runtime values inferred")
