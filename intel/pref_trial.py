@@ -103,6 +103,35 @@ def quiet_the_mac():
     return busy_now()
 
 
+def list_every_shader(database):
+    """Make the game build every shader in its list at the menu, not only those already used on this kind of Mac.
+
+    Each entry says which systems it is for. Apple's graphics chips match nothing in the list that came with the game.
+    """
+    con = sqlite3.connect(database)
+    try:
+        with con:
+            return con.execute("UPDATE objects SET filter0=-1, filter1=-1, filter2=0, filter3=0, filter4=0 WHERE class LIKE 'd3d.%'").rowcount
+    finally:
+        con.close()
+
+
+def shaders_built(log):
+    """The count in each regular line of the add-on's log since the engine started."""
+    return [int(n) for n in re.findall(r'metal pipelines=.*? shaders=(\d+)', log.partition('ENGINE READY')[2])]
+
+
+def announce_shaders(proc, log):
+    """Say when no shader has been built for about half a minute."""
+    while proc.poll() is None:
+        time.sleep(5)
+        counts = shaders_built(log.read_text(errors='replace')) if log.is_file() else []
+        if len(counts) > 12 and counts[-1] == counts[-6]:
+            print(f'\nDone: {counts[-1]} shaders built. Quit the game now.', flush=True)
+            subprocess.run(['/usr/bin/say', 'The shaders are ready. You can quit the game.'], check=False)
+            return
+
+
 def observe(proc, seen):
     """While the game runs, note what else is busy."""
     while proc.poll() is None:
@@ -348,7 +377,7 @@ def play():
     print(f'The game closed with status {status}. Your saves from before this session are in {backup}')
 
 
-def launch(dest, variant, hud, preflight, accel=(), fps=0):
+def launch(dest, variant, hud, preflight, accel=(), fps=0, announce=False):
     # Imported here because the module reads macOS-only receipts at import time.
     from run_trial import ORIGINAL, ORIGINAL_SAVE, R
     originals = lambda: sha(ORIGINAL) == R['source_game_sha256'] and sha(ORIGINAL_SAVE) == SAVE_HASH
@@ -368,6 +397,8 @@ def launch(dest, variant, hud, preflight, accel=(), fps=0):
         (dest / 'running.json').write_text(json.dumps({'pid': proc.pid}))
         busy_during = {}
         threading.Thread(target=observe, args=(proc, busy_during), daemon=True).start()
+        if announce:
+            threading.Thread(target=announce_shaders, args=(proc, dest / 'Accel/accel.log'), daemon=True).start()
         status = proc.wait()
     prefs = (dest / PREF).read_bytes()
     accel_log = accelerator_log(dest, wall) if accel else {}
@@ -423,6 +454,7 @@ def main():
     p.add_argument('--accel', default='', help='comma-separated: ' + ', '.join(ACCEL_PARTS))
     p.add_argument('--fps', type=int, default=0, help='hold Metal frames to this even pace; needs the metal part')
     p.add_argument('--scale', type=int, choices=range(50, 101), default=100, metavar='50-100', help='3D resolution in percent; not for the control')
+    p.add_argument('--every-shader', action='store_true', help='build every listed shader at the menu; needs Metal and the metal part')
     p.add_argument('--name', help='run folder name, defaults to the variant')
     p.add_argument('--play', action='store_true')
     p.add_argument('--capture', action='store_true')
@@ -438,6 +470,8 @@ def main():
     if not set(accel) <= set(ACCEL_PARTS):
         p.error('unknown accelerator part')
     name = a.name or a.variant or 'play'
+    if a.every_shader and (a.variant != 'metal' or 'metal' not in accel):
+        p.error('--every-shader needs the metal variant and the metal part')
     if not re.fullmatch(r'[a-z][a-z-]*', name):
         p.error('run names use lowercase letters and dashes')
     check_quiescent()
@@ -447,7 +481,9 @@ def main():
             return play()
         print(f'Preparing a fresh isolated copy for "{name}". Please wait for LAUNCH.', flush=True)
         dest = stage(a.variant, name, a.scale)
-        launch(dest, a.variant, a.hud, a.preflight, accel, a.fps)
+        if a.every_shader:
+            print(f'{list_every_shader(dest / WARMER)} shaders listed.', flush=True)
+        launch(dest, a.variant, a.hud, a.preflight, accel, a.fps, a.every_shader)
 
 
 if __name__ == '__main__':

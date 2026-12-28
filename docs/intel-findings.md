@@ -214,4 +214,18 @@ One 217 ms frame spent 183 ms compiling shaders.
 
 A first lead on graphics cost: 226 of the 472 pipelines in that run write five RGBA16Float targets at once. That is 40 bytes per pixel, or about 198 MB for each full-screen load or store at 3440 x 1440. If the frame is split into many passes, this copying could be a large share of the time.
 
-New shaders still stop play the first time they appear. In `record-01`, slow mission frames spent 5.8 seconds compiling shader source and 4.7 seconds building pipelines, out of 71.5. macOS keeps the results, so each one should cost this only once. Building them in the background would need changes deep in Feral's renderer, and skipped objects could stay missing. That is not worth the risk before the graphics cost is understood.
+New shaders still stop play the first time they appear. In `record-01`, slow mission frames spent 5.8 seconds compiling shader source and 4.7 seconds building pipelines, out of 71.5. Building them in the background would need changes deep in Feral's renderer, and skipped objects could stay missing.
+
+### Feral's own shader list is ignored on Apple graphics chips
+
+The game keeps a list of shaders to build early, in `F3DWarmer.db`. It comes with 6,061 shaders, and grows as the game is played.
+
+- **Why it is ignored:** each entry says which systems it is for, in five fields. The game asks for `filter2 & value`, or for `filter2 == 0` when its own value is zero (`0x189f9a0`). On this Mac the value is zero. The entries that came with the game have -1, meaning any system, so they never match.
+- **What that costs:** in `record-02`, 1,098 shaders in the list matched and were built at the menu. Another 305 were first built after that. The list already held 263 of them, or 86%, with their code.
+- **What it is not:** `LazyShaderCreation` looks like a setting for this, but the game stores its value and never reads it.
+
+`8 - Prepare Shaders` corrects those fields in its own copy, so that the game should build all 6,210 different shaders at the menu. macOS normally remembers the results for later copies: 1,524 shaders took 0.38 seconds in `record-02`, after 19.5 seconds for 1,955 in `record-01`. The other launchers keep the short list, because building the long one at every start would slow the menu.
+
+Three limits. This covers shader source, not pipelines, so it could remove up to about half of the first-time stutter. Shaders added by mods that have never been used are not in the list. And macOS forgot its results once, between `fast-metal-06` and `record-01`, for an unknown reason, so this may need repeating. It has not run yet.
+
+The five-minute start of `fast-metal-02` fits the same picture: 1,219 shaders took 63 seconds of compiling, on a busy Mac with nothing remembered.

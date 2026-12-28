@@ -10,6 +10,7 @@ What the Intel game's loading and stutter teach about building the ARM64 and Met
 | Never make the game thread wait for the main macOS thread | Asking it for the window position every frame caused freezes of up to a second | Measured in one run |
 | Do not give the app a Services menu, or fill it lazily | A key press made macOS fill it, and the main thread waited 3 s for the Shortcuts app | Seen once |
 | Never build a pipeline or shader on the thread that draws | New effects cost up to 1.7 s of building across a 30 s firefight, and single pipelines took up to 173 ms | Measured in one run |
+| Test that shipped shader lists are used on every graphics chip | Feral ships 6,061 shaders to build early, but a filter rejects them all on Apple chips | Read from the code and matched by one run |
 | Ship the full pipeline list and build it at install or first launch | macOS made known pipelines nearly free: 291 took 0.07 s in total, while 79 new ones took 1.1 s | Measured in one run |
 | Choose a frame rate the game can hold and present at that pace | At 36 fps on a 120 Hz display, half the frames differed in length from the one before | Measured. Whether an even 30 feels better is untested |
 | Log every slow frame with its cause from the first playable build | An average of 31 fps hid 34 frames of 100 ms or more, a tenth of mission time | Measured |

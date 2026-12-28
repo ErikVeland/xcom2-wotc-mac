@@ -138,6 +138,23 @@ class Results(unittest.TestCase):
         with self.assertRaises(SystemExit):
             pref_trial.edit_ini(b'A=1\r\n')
 
+    def test_every_shader_is_listed_and_pipelines_are_left_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'db'
+            con = sqlite3.connect(db)
+            con.execute('CREATE TABLE objects (class TEXT, filter0, filter1, filter2, filter3, filter4)')
+            con.executemany('INSERT INTO objects VALUES (?,86,5,-1,0,0)', [('d3d.ps',), ('d3d.vs',), ('gl.rp',)])
+            con.commit()
+            self.assertEqual(pref_trial.list_every_shader(db), 2)
+            rows = con.execute('SELECT class, filter0, filter1, filter2 FROM objects ORDER BY class').fetchall()
+            con.close()
+        self.assertEqual(rows, [('d3d.ps', -1, -1, 0), ('d3d.vs', -1, -1, 0), ('gl.rp', 86, 5, -1)])
+
+    def test_shader_counts_start_with_the_engine(self):
+        line = '| metal pipelines={0} s=0.1 failed=0 shaders={0} s=0.1 failed=0 skipped=0\n'
+        log = line.format(3) + 'ENGINE READY (menu)\n' + line.format(7) + 'SLOW FRAME total=70 pipelines=1 shaders=2 gc=0\n' + line.format(9)
+        self.assertEqual(pref_trial.shaders_built(log), [7, 9])
+
     def test_busy_processes_are_named_and_sorted(self):
         listing = ('10000001  99.5 /System/Library/PrivateFrameworks/PhotoLibraryServices.framework/photolibraryd\n'
                    '10000002   3.0 /usr/sbin/cfprefsd\n10000003 140.0 /Applications/My App.app/Contents/MacOS/My App\n'
