@@ -243,7 +243,7 @@ static pthread_mutex_t reads_lock = PTHREAD_MUTEX_INITIALIZER;
 static x2a_reads done_reads, wanted;
 static _Atomic uint32_t next_wanted, readers_left;
 static _Atomic uint64_t prefetched;
-static uint32_t most_wanted;
+static uint32_t most_ahead;
 
 static void remember_read(int fd, uint64_t size) {
     char path[1024];
@@ -252,6 +252,13 @@ static void remember_read(int fd, uint64_t size) {
     pthread_mutex_lock(&reads_lock);
     x2a_reads_add(&done_reads, path, (uint64_t)end - size, size);
     pthread_mutex_unlock(&reads_lock);
+}
+
+static uint32_t megabytes_used(void) {
+    pthread_mutex_lock(&reads_lock);
+    uint32_t n = done_reads.count;
+    pthread_mutex_unlock(&reads_lock);
+    return n;
 }
 
 static void write_reads(void) {
@@ -278,8 +285,9 @@ static void *read_ahead(void *unused) {
     char *buffer = malloc(AT_ONCE * (size_t)X2A_BLOCK);
     int fd = -1;
     uint32_t open_file = UINT32_MAX;
-    for (uint32_t i; buffer && (i = atomic_fetch_add(&next_wanted, AT_ONCE)) < most_wanted;) {
-        uint32_t end = i + AT_ONCE < most_wanted ? i + AT_ONCE : most_wanted;
+    for (uint32_t i; buffer && (i = atomic_fetch_add(&next_wanted, AT_ONCE)) < wanted.count;) {
+        uint32_t end = i + AT_ONCE < wanted.count ? i + AT_ONCE : wanted.count;
+        while (i > megabytes_used() + most_ahead) usleep(100000);
         while (i < end) {
             uint32_t n = x2a_reads_run(&wanted, i, end - i);
             x2a_need need = wanted.needs[i];
@@ -313,10 +321,10 @@ static void start_prefetch(void) {
             if (sscanf(line, "%u %u %1099[^\n]", &block, &count, path) == 3) x2a_reads_add(&wanted, path, (uint64_t)block * X2A_BLOCK, (uint64_t)count * X2A_BLOCK);
         fclose(f);
     }
-    // More than a third of memory would push out what the game needs.
-    most_wanted = wanted.count < memory / 3 / X2A_BLOCK ? wanted.count : (uint32_t)(memory / 3 / X2A_BLOCK);
-    note("prefetch on, %u of %u MB listed, %llu GB of memory", most_wanted, wanted.count, (unsigned long long)memory >> 30);
-    if (!most_wanted) return;
+    // Stay at most a third of memory ahead of the game. More would push out what it needs next.
+    most_ahead = (uint32_t)(memory / 3 / X2A_BLOCK);
+    note("prefetch on, %u MB listed, at most %u MB ahead", wanted.count, most_ahead);
+    if (!wanted.count) return;
     atomic_store(&readers_left, READERS);
     for (int i = 0; i < READERS; i++) {
         pthread_t t;
