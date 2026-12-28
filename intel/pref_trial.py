@@ -38,9 +38,10 @@ ACCEL = ROOT / 'accel'
 PLAY = ROOT / 'Play'  # the one copy that is reused, so progress in it is kept
 PLAY_ACCEL = ROOT / 'accel-play'  # a build that has finished missions without a crash
 PLAY_PARTS = ('alloc', 'find', 'loc', 'read', 'metal')
-ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'text', 'wait', 'overlap', 'metal', 'menu', 'trace', 'shaders', 'passes', 'watch')  # watch only records timings
+ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'text', 'wait', 'overlap', 'metal', 'menu', 'trace', 'shaders', 'passes', 'prefetch', 'watch')  # watch only records timings
 # Garbage collection stops play for 110 to 200 ms each time. Every 15 seconds is the stock setting.
 GC_STOCK, GC_LONGER = b'TimeBetweenPurgingPendingKillObjects=15\r\n', b'TimeBetweenPurgingPendingKillObjects=120\r\n'
+READS = ROOT / 'reads.txt'  # what earlier runs read from disk, for the prefetch part
 PARTS = ('Home', 'XCOM 2 WotC.app', 'XCOM2Data')
 MARKERS = {
     'saves_checked_s': re.compile(r'\[(\d+\.\d+)\].*OnlineEventMgr waited'),
@@ -130,6 +131,19 @@ def announce_shaders(proc, log):
             print(f'\nDone: {counts[-1]} shaders built. Quit the game now.', flush=True)
             subprocess.run(['/usr/bin/say', 'The shaders are ready. You can quit the game.'], check=False)
             return
+
+
+def merge_reads(new, old):
+    """One list of what to read ahead: this run's in the order it was needed, then anything only earlier runs needed."""
+    return '\n'.join(dict.fromkeys(new.splitlines() + old.splitlines())) + '\n'
+
+
+def keep_reads(dest):
+    path = dest / 'Accel/reads.txt'
+    if path.is_file() and path.stat().st_size:
+        # Files inside this copy have another path in the next one, so only the shared game and mod files are listed.
+        shared = ''.join(line for line in path.read_text().splitlines(True) if str(dest) not in line)
+        READS.write_text(merge_reads(shared, READS.read_text() if READS.is_file() else ''))
 
 
 def observe(proc, seen):
@@ -350,7 +364,7 @@ def prepare(dest, hud, accel, fps, source=ACCEL):
         subprocess.run(box + [str(folder / 'accel-test')], env=env, check=True, timeout=300)
         # env is needed because macOS strips DYLD_ variables when it starts sandbox-exec itself.
         command = ['/usr/bin/env', f'DYLD_INSERT_LIBRARIES={folder / "accel.dylib"}', f'X2A={",".join(accel)}',
-                   f'X2A_DIR={folder}', f'X2A_FPS={fps}'] + command
+                   f'X2A_DIR={folder}', f'X2A_READS={READS}', f'X2A_FPS={fps}'] + command
     return env, box + command
 
 
@@ -412,6 +426,7 @@ def launch(dest, variant, hud, preflight, accel=(), fps=0, announce=False):
         'originals_unchanged': originals(), 'save_unchanged': sha(dest / SAVE) == SAVE_HASH,
     }
     (dest / 'result.json').write_text(json.dumps(result, indent=2))
+    keep_reads(dest)
     print(json.dumps(result, indent=2))
     if not result['originals_unchanged']:
         raise SystemExit('STOP: the installed game or original save changed.')

@@ -256,6 +256,47 @@ int x2a_grow_read(int offset, int count, int size, int from, int to, bool compre
     return left < ahead ? left : ahead;
 }
 
+static bool more(void **items, uint32_t *room, uint32_t count, size_t size) {
+    if (count < *room) return true;
+    uint32_t next = *room ? *room * 2 : 256;
+    void *p = realloc(*items, next * size);
+    if (!p) return false;
+    *items = p, *room = next;
+    return true;
+}
+
+void x2a_reads_add(x2a_reads *r, const char *path, uint64_t offset, uint64_t size) {
+    if (!size || offset + size > (uint64_t)X2A_BLOCK << 16) return;
+    uint64_t h = 14695981039346656037ull;
+    for (const char *c = path; *c; c++) h = (h ^ (uint8_t)*c) * 1099511628211ull;
+    uint32_t f = 0, last = (uint32_t)((offset + size - 1) / X2A_BLOCK);
+    while (f < r->file_count && (r->files[f].hash != h || strcmp(r->files[f].path, path))) f++;
+    if (f == r->file_count) {
+        char *copy = more((void **)&r->files, &r->file_room, r->file_count, sizeof *r->files) ? strdup(path) : NULL;
+        if (!copy) return;
+        r->files[r->file_count++] = (x2a_file){.path = copy, .hash = h};
+    }
+    x2a_file *file = &r->files[f];
+    if (last >= file->blocks) {
+        uint32_t blocks = last + 64;
+        uint8_t *seen = realloc(file->seen, blocks);
+        if (!seen) return;
+        memset(seen + file->blocks, 0, blocks - file->blocks);
+        file->seen = seen, file->blocks = blocks;
+    }
+    for (uint32_t b = (uint32_t)(offset / X2A_BLOCK); b <= last; b++) {
+        if (file->seen[b] || !more((void **)&r->needs, &r->room, r->count, sizeof *r->needs)) continue;
+        file->seen[b] = 1;
+        r->needs[r->count++] = (x2a_need){f, b};
+    }
+}
+
+uint32_t x2a_reads_run(const x2a_reads *r, uint32_t from, uint32_t most) {
+    uint32_t n = 1;
+    while (n < most && from + n < r->count && r->needs[from + n].file == r->needs[from].file && r->needs[from + n].block == r->needs[from].block + n) n++;
+    return n;
+}
+
 #ifdef __APPLE__
 // Read-only streams only: empty the library's buffer first, then read the rest straight into place.
 #define S_RD 0x0004

@@ -155,6 +155,9 @@ class Results(unittest.TestCase):
         log = line.format(3) + 'ENGINE READY (menu)\n' + line.format(7) + 'SLOW FRAME total=70 pipelines=1 shaders=2 gc=0\n' + line.format(9)
         self.assertEqual(pref_trial.shaders_built(log), [7, 9])
 
+    def test_reads_keep_this_run_first(self):
+        self.assertEqual(pref_trial.merge_reads('0 2 /b\n4 1 /a\n', '9 1 /c d\n0 2 /b\n1 1 /a\n'), '0 2 /b\n4 1 /a\n9 1 /c d\n1 1 /a\n')
+
     def test_busy_processes_are_named_and_sorted(self):
         listing = ('10000001  99.5 /System/Library/PrivateFrameworks/PhotoLibraryServices.framework/photolibraryd\n'
                    '10000002   3.0 /usr/sbin/cfprefsd\n10000003 140.0 /Applications/My App.app/Contents/MacOS/My App\n'

@@ -3,7 +3,7 @@
 // Inserted with DYLD_INSERT_LIBRARIES into an isolated copy. It never edits code. It swaps entries in
 // tables of function pointers, and only after the executable's UUID and every original entry match.
 // The X2A variable picks parts: alloc, find, loc, read, text, wait, overlap, metal, menu, trace, shaders,
-// passes. Any other value only records timings. X2A_FPS holds the frame rate to an even pace and needs the metal part.
+// passes, prefetch. Any other value only records timings. X2A_FPS holds the frame rate to an even pace and needs the metal part.
 #include <ctype.h>
 #include <dispatch/dispatch.h>
 #include <dlfcn.h>
@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <sys/ucontext.h>
 #include <time.h>
 #include <unistd.h>
@@ -233,12 +234,104 @@ static int hook_precache(uint8_t *ar, int offset, int count) {
     return precache_orig(ar, offset, want);
 }
 
+// ---- prefetch. The game waits for the disk during much of a load, and it reads mostly the same data every time.
+// Write down what this run read. If X2A_READS names such a list, read it ahead, so macOS already holds it in memory.
+#define READERS 3
+#define AT_ONCE 4  // megabytes
+static bool prefetch;
+static pthread_mutex_t reads_lock = PTHREAD_MUTEX_INITIALIZER;
+static x2a_reads done_reads, wanted;
+static _Atomic uint32_t next_wanted, readers_left;
+static _Atomic uint64_t prefetched;
+static uint32_t most_wanted;
+
+static void remember_read(int fd, uint64_t size) {
+    char path[1024];
+    off_t end = lseek(fd, 0, SEEK_CUR);
+    if (end < (off_t)size || fcntl(fd, F_GETPATH, path) == -1) return;
+    pthread_mutex_lock(&reads_lock);
+    x2a_reads_add(&done_reads, path, (uint64_t)end - size, size);
+    pthread_mutex_unlock(&reads_lock);
+}
+
+static void write_reads(void) {
+    static uint32_t written;
+    static int fd = -1;
+    char line[1200];
+    if (fd < 0) {
+        snprintf(line, sizeof line, "%s/reads.txt", dir);
+        if ((fd = open(line, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)) < 0) return;
+    }
+    pthread_mutex_lock(&reads_lock);
+    while (written < done_reads.count) {
+        uint32_t n = x2a_reads_run(&done_reads, written, UINT32_MAX);
+        x2a_need need = done_reads.needs[written];
+        int length = snprintf(line, sizeof line, "%u %u %s\n", need.block, n, done_reads.files[need.file].path);
+        if (length < (int)sizeof line) write(fd, line, (size_t)length);
+        written += n;
+    }
+    pthread_mutex_unlock(&reads_lock);
+}
+
+static void *read_ahead(void *unused) {
+    (void)unused;
+    char *buffer = malloc(AT_ONCE * (size_t)X2A_BLOCK);
+    int fd = -1;
+    uint32_t open_file = UINT32_MAX;
+    for (uint32_t i; buffer && (i = atomic_fetch_add(&next_wanted, AT_ONCE)) < most_wanted;) {
+        uint32_t end = i + AT_ONCE < most_wanted ? i + AT_ONCE : most_wanted;
+        while (i < end) {
+            uint32_t n = x2a_reads_run(&wanted, i, end - i);
+            x2a_need need = wanted.needs[i];
+            if (need.file != open_file) {
+                if (fd >= 0) close(fd);
+                fd = open(wanted.files[need.file].path, O_RDONLY | O_CLOEXEC);
+                open_file = need.file;
+            }
+            ssize_t got = fd < 0 ? 0 : pread(fd, buffer, n * (size_t)X2A_BLOCK, (off_t)need.block * X2A_BLOCK);
+            if (got > 0) atomic_fetch_add_explicit(&prefetched, (uint64_t)got, memory_order_relaxed);
+            i += n;
+        }
+    }
+    if (fd >= 0) close(fd);
+    free(buffer);
+    if (atomic_fetch_sub(&readers_left, 1) == 1) note("PREFETCH done, %llu MB", (unsigned long long)atomic_load(&prefetched) >> 20);
+    return NULL;
+}
+
+static void start_prefetch(void) {
+    const char *list = getenv("X2A_READS");
+    FILE *f = list ? fopen(list, "r") : NULL;
+    uint64_t memory = 0;
+    size_t length = sizeof memory;
+    sysctlbyname("hw.memsize", &memory, &length, NULL, 0);
+    prefetch = true;
+    if (f) {
+        char line[1200], path[1100];
+        unsigned block, count;
+        while (fgets(line, sizeof line, f))
+            if (sscanf(line, "%u %u %1099[^\n]", &block, &count, path) == 3) x2a_reads_add(&wanted, path, (uint64_t)block * X2A_BLOCK, (uint64_t)count * X2A_BLOCK);
+        fclose(f);
+    }
+    // More than a third of memory would push out what the game needs.
+    most_wanted = wanted.count < memory / 3 / X2A_BLOCK ? wanted.count : (uint32_t)(memory / 3 / X2A_BLOCK);
+    note("prefetch on, %u of %u MB listed, %llu GB of memory", most_wanted, wanted.count, (unsigned long long)memory >> 30);
+    if (!most_wanted) return;
+    atomic_store(&readers_left, READERS);
+    for (int i = 0; i < READERS; i++) {
+        pthread_t t;
+        if (!pthread_create(&t, NULL, read_ahead, NULL)) pthread_detach(t);
+        else atomic_fetch_sub(&readers_left, 1);
+    }
+}
+
 static size_t import_fread(void *into, size_t size, size_t count, FILE *f) {
     uint64_t start = now(), got = 0;
     size_t n = x2a_fread(into, size, count, f, &got);
     if (got) {
         atomic_fetch_add_explicit(&direct_reads, 1, memory_order_relaxed);
         atomic_fetch_add_explicit(&direct_bytes, got, memory_order_relaxed);
+        if (prefetch) remember_read(fileno(f), got);
     }
     atomic_fetch_add_explicit(&read_ns, now() - start, memory_order_relaxed);
     return n;
@@ -862,6 +955,7 @@ static void *watch(void *trace) {
         if (started && trace) trace_threads(tick % 12 == 0), write_stacks();
         if (save_shaders && tick % 50 == 0) write_shaders();
         if (time_passes) write_passes();
+        if (prefetch && tick % 250 == 0) write_reads();
         if (tick % 250 == 0) counters(), thread_load();
     }
     return NULL;
@@ -902,7 +996,10 @@ __attribute__((constructor)) static void start(void) {
     }
     if (strstr(parts, "read")) {
         precache_orig = AT(precache_fn, 0x11eb4d0);
-        if (swap(V_PRECACHE, 0x11eb4d0, (void *)hook_precache) && rebind(h, "_fread", (void *)import_fread)) note("read on");
+        if (swap(V_PRECACHE, 0x11eb4d0, (void *)hook_precache) && rebind(h, "_fread", (void *)import_fread)) {
+            note("read on");
+            if (strstr(parts, "prefetch")) start_prefetch();
+        }
     }
     if (strstr(parts, "text")) note(rebind(h, "___tolower", (void *)import_tolower) ? "text on" : "SKIP text");
     if (strstr(parts, "wait")) {
