@@ -44,6 +44,7 @@ The trial scripts expect the author's folder layout and exact game version, so t
 ```sh
 pip install ziglang
 python3 intel/accel/build.py build/accel     # builds the add-on and its test program for Intel macOS
+python3 -m unittest tests/test_feral_metal_inventory.py
 cd intel && python3 -m unittest test_pref_trial
 ```
 

@@ -24,8 +24,8 @@ Each point is marked **run** (seen in the game), **code** (read from the executa
 
 ## Shaders and pipelines
 
-- **Naming:** each translated shader starts with a comment that gives the shader model, a checksum and the engine's name, such as `TSolidColorPS_3__LightPropagationShaders`. The function is `fragment_main_` or `vertex_main_` followed by the checksum, so a pipeline can be traced to its engine shaders.
-- **Cache:** `F3DWarmer.db` is an SQLite file. Its `objects` table lists shaders (`d3d.vs`, `d3d.ps`, `d3d.gs`, `d3d.cs`) and pipelines (`mtl.rp`, `mtl.cp`, `gl.rp`). `dependencies` holds the 16-byte ids of a pipeline's shaders. `state` holds the id of a compressed record in the `state` table.
+- **Naming:** each translated shader starts with a comment that gives the shader model, a checksum and the engine's name, such as `TSolidColorPS_3__LightPropagationShaders`. The function is `fragment_main_` or `vertex_main_` followed by the checksum, so a pipeline can be traced to its engine shaders. The checksum is bytes 4 to 19 of the original shader's DXBC header, read as four little-endian words.
+- **Cache:** `F3DWarmer.db` is an SQLite file. Its `objects` table lists shaders (`d3d.vs`, `d3d.ps`, `d3d.gs`, `d3d.cs`) and pipelines (`mtl.rp`, `mtl.cp`, `gl.rp`). `dependencies` holds the 16-byte ids of a pipeline's shaders. `state` holds the id of a compressed record in the `state` table. [`feral_metal_inventory.py`](../tools/feral_metal_inventory.py) reads all of this; see [Fidelity](#fidelity).
 - **Size:** a mission, the Avenger and the world map used 905 Metal pipelines and about 1,950 shaders.
 - **OpenGL records do not replace Metal ones:** 5,426 OpenGL pipelines are on record from earlier play, but only 194 of 548 Metal pipelines used the same pair of shaders.
 - **Cost:** a shader or pipeline built during play stops the frame. The longest single pipeline took 173 ms. macOS keeps built pipelines, but one later run had to build the menu's shaders again and spent about 11 seconds on it, so do not depend on that cache.
@@ -46,16 +46,61 @@ Each point is marked **run** (seen in the game), **code** (read from the executa
 - `descriptor-NNNN.txt`: every pipeline's formats, blending and vertex layout
 - `accel.log`: every slow frame with its causes, and where the main threads were
 
-The shader capture is new and has not run in the game yet. These files come from the game. Keep them on the machine that made them, and never commit them.
+The shader capture first ran in `record-02`: 1,524 shaders and 472 pipeline descriptions, including the lighting, ambient, bloom, grading and interface shaders listed under [Fidelity](#fidelity). These files come from the game. Keep them on the machine that made them, and never commit them.
 
 The hooks are in [`accel.c`](../intel/accel/accel.c), under `metal`. Addresses there are offsets into the retail 1.3.2 executable.
 
 ## Not known yet
 
-- How much frame rate returns once the wait is removed. The fix is built, not run.
+- How much frame rate returns once both waits, for the end of the frame and for visibility tests, are gone.
 - Why the main macOS thread stalls.
 - Which passes and effects cost the most graphics time.
 
 ## Fidelity
 
-To be added: what Feral's renderer shows about matching the desktop picture.
+What Feral's renderer shows about matching the desktop picture, compared with the native menu preview as it was on 28 December 2026 (00:15 Brisbane).
+
+### Read the exact inputs, do not guess them
+
+[`feral_metal_inventory.py`](../tools/feral_metal_inventory.py) reads `F3DWarmer.db` from any Metal run. It lists every pass with its render targets, and the textures and constants each original shader uses. It prints names and layouts, never shader code. The database holds the game's shaders, so keep it local.
+
+```sh
+python3 tools/feral_metal_inventory.py F3DWarmer.db
+python3 tools/feral_metal_inventory.py F3DWarmer.db --shader TileDeferred
+```
+
+### The desktop frame
+
+Names and formats come from the `record-01` database. **Run.** The order is inferred from what each shader reads. **Guess.**
+
+| Step | Engine shader | Writes |
+| --- | --- | --- |
+| Depth | `DepthOnlyPixelShader` | Depth32Float_Stencil8 |
+| Materials | `BasePassPixelShader`, 409 pipelines | Five RGBA16Float targets |
+| Ambient occlusion | `AmbientOcclusionShader`, `TiledAOShader` | RGBA16Float, R32Float |
+| Ambient light | `TXComWorldAmbientApplyPixelShader` | RGBA16Float, blended |
+| Lights | `FTileDefferedComputeShader` (engine's spelling), `DeferredLightShaders` | Compute output buffer; RGBA16Float, blended |
+| Transparent surfaces | `BasePassPixelShader`, 198 blended pipelines; distortion | RGBA16Float, blended |
+| Bloom, focus, grading | `X2BloomReconstructPixelShader`, `DOFAndBloomGatherPixelShader`, `LUTBlender`, `UberPostProcessBlendPixelShader` | RGBA16Unorm and RGBA16Float; RGBA8Unorm for the grading table |
+| Edges and interface | `FXAAShader`, `GFxPixelShader` | RGBA8Unorm; the interface also RGBA16Unorm |
+
+### Gaps in the native preview
+
+In order of expected visual gain. The order is a judgement from the preview image, because no matched picture of the original menu exists yet.
+
+| Gap | Exact source in the desktop game | Work |
+| --- | --- | --- |
+| One roughness for every surface, and no highlights | The five outputs of the original material shaders. The port already runs them for the floor, matching its reference bit for bit | Extend to the scene's other materials |
+| No ambient light, so unlit areas are near black | `TXComWorldAmbientApplyPixelShader`: ambient cube map, reflection table, occlusion, `AmbientIntensity` | New pass |
+| Lights use a mobile kernel from the iOS app | `FTileDefferedComputeShader`. It also reads transmission, emissive, light attenuation, the reflection table and two visibility volumes | Replace the pass |
+| No bloom or colour grading | `UberPostProcessBlendPixelShader` with its grading table, and `X2BloomReconstructPixelShader` | New passes |
+| Interface drawn by the host as a bitmap | The `GFxPixelShader` family: solid, gradient, texture and text | Replace batch by batch |
+
+### Two shortcuts
+
+- **Use the saved Metal source instead of extending the shader reader.** The port's pixel shader reader covers about a dozen kinds of instruction. The desktop lighting shader alone uses more than 50, and Feral has already translated it.
+- **Use the desktop game rather than the iOS app.** It is the version the port must match, and it is the owner's own copy.
+
+### Before taking a reference picture
+
+The tested profile turns off dynamic shadows, screen-space reflections, temporal anti-aliasing and subsurface scattering, and `record-01` built no pipeline for any of them. **Run.** A picture from that profile is not the game at full quality, so take the reference at the highest settings, with the same camera and resolution as the port.
