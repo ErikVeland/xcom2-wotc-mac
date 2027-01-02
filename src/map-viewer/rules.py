@@ -166,12 +166,12 @@ def groups(s):
     places = [fields(r) for r in re.findall(r"PrePlacedEncounters\[\d+\]\s*=\s*\(([^)]*)\)", plan)]
     return ([teams[p["encounterid"]] for p in places],
             [{"along": number(p["encounterzoneoffsetalonglop"]), "width": number(p["encounterzonewidth"]), "depth": depth} for p in places],
-            number(fields(plan)["idealxcomspawndistance"]))
+            number(fields(plan)["idealxcomspawndistance"]), number(fields(plan)["minxcomspawndistance"]))
 
 
 def rules(config):
     s, count = Settings(config), {}
-    pods, zones, start = groups(s)
+    pods, zones, start, least = groups(s)
     everyone = SQUAD + [t for pod in pods for t in pod]
 
     def person(template):
@@ -179,6 +179,6 @@ def rules(config):
         label = LABELS[template]
         return kind(s, template, f"{label} {count[template]}" if everyone.count(template) > 1 else label)
     numbers = {ours: number(s.value(name, key, title)) for ours, (name, title, key) in NUMBERS.items()}
-    return {"squad": [person(t) for t in SQUAD], "pods": [[person(t) for t in pod] for pod in pods], "zones": zones, "start": start,
+    return {"squad": [person(t) for t in SQUAD], "pods": [[person(t) for t in pod] for pod in pods], "zones": zones, "start": start, "least": least,
             "numbers": {**numbers, **nerve(s), "difficulty": DIFFICULTY, "markTurns": 2},  # the script sets how long a mark lasts
             "minds": {"trees": trees(s, ROOTS), "tastes": tastes(s), "jobs": jobs(s, MISSION)}}

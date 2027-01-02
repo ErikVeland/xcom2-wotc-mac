@@ -40,7 +40,7 @@ final class Stage {
         seen = battle.units.indices.map { [battle] in battle.units[$0].side == .squad || battle.inView.contains($0) }
         health = battle.units.map(\.health)
         // Both sides start out facing each other. Each breathes at its own moment.
-        let way = Battle.objective - Battle.approach, ahead = atan2(way.y, way.x)
+        let way = Battle.objective - shown[0], ahead = atan2(way.y, way.x)
         motions = battle.units.enumerated().map { i, u in Motion(heading: u.side == .squad ? ahead : ahead + .pi, time: Float(i) * 0.37) }
         choose(0)
     }

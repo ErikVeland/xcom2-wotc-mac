@@ -42,7 +42,8 @@ struct Numbers: Decodable {
 
 struct Rules: Decodable {
     struct Zone: Decodable { let along, width, depth: Float }  // tiles: towards the squad from the objective, and its size
-    let squad: [Kind], pods: [[Kind]], zones: [Zone], start: Float
+    let squad: [Kind], pods: [[Kind]], zones: [Zone], start, least: Float  // tiles from the objective to where the squad starts: the ideal, and the least
+    let spawns: [[Float]]               // the map's starting points
     let numbers: Numbers, minds: Minds
 }
 
@@ -57,7 +58,8 @@ struct Clue {
 }
 
 struct Unit {
-    let kind: Kind, side: Side, pod: Int
+    let kind: Kind, side: Side
+    var pod: Int
     var at: Int, health: Int, ammo: Int, grenades: Int
     var actions = 0, hunkered = false, dashed = false
     var watching = false, ambush = false  // an ambush is an overwatch set while hidden
@@ -113,16 +115,18 @@ final class Battle {
     private(set) var revealed: [Bool]             // for each group: whether it has met the squad
     private(set) var culprit = -1, uncovered: Set<Int> = []  // who set off the group that is running for cover, and who was hidden until then
     private(set) var unknown: Set<String> = []    // parts of the decision trees that nothing here answers
-    private let grounds: [Set<Int>]               // where each group patrols
+    private let zones: [Rules.Zone], goal: Point   // where each group patrols, measured from the objective
+    private var plans: [Int: (to: Int, since: Int)] = [:], quiet = 0  // each group's way, and the turns since anyone last fought
+    private var runs: Set<Int> = [], alone: Set<Int> = []              // the last of a group, once it has decided whether to run
     private var met: Set<Int> = []                // groups that the squad has seen
     private var dice: Dice, events: [Event] = [], alarmed: [Int] = [], bumped: Set<Int> = []
     private var missStreak = 0, hitStreak = 0, posts: Posts, running = false
 
-    init(field: Field, numbers: Numbers, minds: Minds, squad: [(Kind, Int)], pods: [[(Kind, Int)]], grounds: [Set<Int>] = [], charge: Charge? = nil, hidden: Bool = true, seed: UInt64) {
+    init(field: Field, numbers: Numbers, minds: Minds, squad: [(Kind, Int)], pods: [[(Kind, Int)]], zones: [Rules.Zone] = [], goal: Point = .zero, charge: Charge? = nil, hidden: Bool = true, seed: UInt64) {
         (self.field, self.numbers, self.minds) = (Field(copying: field), numbers, minds)  // a battle changes its ground
         dice = Dice(state: seed)
         revealed = pods.map { _ in false }
-        (self.grounds, self.charge) = (grounds, charge)
+        (self.zones, self.goal, self.charge) = (zones, goal, charge)
         posts = Posts(slots: minds.jobs.count)
         func unit(_ k: Kind, _ at: Int, _ side: Side, _ pod: Int) -> Unit {
             Unit(kind: k, side: side, pod: pod, at: at, health: k.health, ammo: k.clip, grenades: k.grenade == nil ? 0 : 1)
@@ -306,9 +310,11 @@ final class Battle {
         begin(.enemy)
         // A group that has lost the squad calms down a little.
         for e in living(.enemy) where units[e].alert == .fighting && !units[e].clues.contains(where: { $0.sort == .seen }) { units[e].alert = .wary }
+        quiet = living(.enemy).contains { units[$0].alert == .fighting } ? 0 : quiet + 1
         posts.fill(self)
         for pod in revealed.indices where winner == nil {
-            if revealed[pod] { for e in living(pod: pod) where winner == nil && units[e].alive { act(e) } } else { stroll(pod) }
+            // A group that has lost the squad goes looking for it together.
+            if living(pod: pod).contains(where: { units[$0].alert == .fighting }) { for e in living(pod: pod) where winner == nil && units[e].alive { act(e) } } else { stroll(pod) }
         }
         if winner == nil { round += 1; begin(.squad) }
     }
@@ -557,6 +563,7 @@ final class Battle {
 
     /// One enemy's turn: it decides again after each thing it does.
     private func act(_ e: Int) {
+        if fallBack(e) { return }
         var mind = Mind(self, e)
         for _ in 0..<4 where ready(e) {
             let choice = mind.decide()
@@ -587,56 +594,129 @@ final class Battle {
     private func stroll(_ pod: Int) {
         guard let leader = living(pod: pod).first else { return }
         var mind = Mind(self, leader)
-        let choice = mind.decide(), way = reach(leader, moves: 1)
+        let choice = mind.decide()
         unknown.formUnion(mind.unknown)
         var goal = -1
         switch choice {
         case .move(let place): goal = place
-        case .patrol:
-            let ground = pod < grounds.count ? grounds[pod] : []
-            let open = way.cost.keys.filter { ground.contains($0) && way.cost[$0]! >= 3 }.sorted()
-            if !open.isEmpty { goal = open[roll(open.count)] }
+        case .patrol: goal = patrol(pod, leader)
+        case .skip where units[leader].clues.isEmpty: goal = patrol(pod, leader)  // it has forgotten the squad, so it walks its ground again
         default: break
         }
-        guard goal >= 0, goal != units[leader].at else { return }
-        for e in living(pod: pod) where alarmed.isEmpty && units[e].alive && winner == nil {
-            let way = reach(e, moves: 1)
-            let near = e == leader ? goal : way.cost.keys.min { (field.distance($0, goal), $0) < (field.distance($1, goal), $1) } ?? units[e].at
-            walk(e, way.route(to: near))
+        guard goal >= 0, apart(units[leader].at, goal) * Self.metre > 192 else { return }
+        // The others keep a tile further back each, along the longer side of the walk.
+        let gap = field.places[goal].position - field.places[units[leader].at].position
+        let back = abs(gap.x) > abs(gap.y) ? Point(gap.x < 0 ? Field.tile : -Field.tile, 0, 0) : Point(0, gap.y < 0 ? Field.tile : -Field.tile, 0)
+        for (n, e) in living(pod: pod).enumerated() where alarmed.isEmpty && units[e].alive && winner == nil {
+            let aim = field.places[goal].position + back * Float(n), way = reach(e, moves: 1)
+            let far = field.reach(from: units[e].at, limit: .infinity, blocked: taken(except: e)), end = field.nearest(aim, in: far.cost.keys) ?? units[e].at
+            walk(e, way.route(to: far.route(to: end).last { way.cost[$0] != nil } ?? units[e].at))
             units[e].actions = 0
         }
         settle()
     }
+
+    private func middle(_ side: Side) -> Point {
+        let all = living(side).map { field.places[units[$0].at].position }
+        return all.reduce(.zero, +) / Float(max(all.count, 1))
+    }
+    /// The line of play runs from the objective to the squad. Returns how far along it a point is, and how far to the side, in tiles.
+    private func along(_ p: Point) -> (Float, Float) {
+        let gap = middle(.squad) - goal, way = Point(gap.x, gap.y, 0) / max(length(Point(gap.x, gap.y, 0)), 1), q = (p - goal) / Field.tile
+        return (dot(q, way), dot(q, Point(-way.y, way.x, 0)))
+    }
+
+    /// Where a group that has not met the squad is going.
+    private func patrol(_ pod: Int, _ leader: Int) -> Int {
+        let here = field.places[units[leader].at].position, squad = middle(.squad)
+        let open = field.reach(from: units[leader].at, limit: .infinity).cost.keys
+        func off(_ pod: Int) -> Float { living(pod: pod).first.map { length(field.places[units[$0].at].position - (squad + goal) / 2) } ?? .infinity }
+        let waiting = revealed.indices.filter { !revealed[$0] && !living(pod: $0).isEmpty }
+        if quiet > 2, waiting.min(by: { off($0) < off($1) }) == pod { return field.nearest((squad + goal) / 2, in: open) ?? -1 }
+        if along(here).0 > along(squad).0 {  // the squad has slipped past
+            let ends = living(.squad).map { field.places[units[$0].at].position } + [goal]
+            return field.nearest(ends.min { length($0 - here) < length($1 - here) }!, in: open) ?? -1
+        }
+        if let plan = plans[pod], round - plan.since <= 2, field.places[plan.to].open, length(field.places[plan.to].position - here) > 548 { return plan.to }
+        guard zones.indices.contains(pod) else { return -1 }
+        let corners = corners(of: zones[pod]).filter { length(Point($0.x - here.x, $0.y - here.y, 0)) > 548 }
+        guard !corners.isEmpty, let to = field.nearest(corners[roll(corners.count)], in: open) else { return -1 }
+        plans[pod] = (to, round)
+        return to
+    }
+
+    /// A group's zone lies across the line of play, so it moves as the squad does.
+    private func corners(of zone: Rules.Zone) -> [Point] {
+        let gap = middle(.squad) - goal, way = Point(gap.x, gap.y, 0) / max(length(Point(gap.x, gap.y, 0)), 1), side = Point(-way.y, way.x, 0)
+        let middle = goal + way * zone.along * Field.tile, deep = way * zone.depth / 2 * Field.tile, wide = side * zone.width / 2 * Field.tile
+        return [middle + deep + wide, middle + deep - wide, middle - deep + wide, middle - deep - wide]
+    }
+
+    /// The last of a group may run to another group and join it. Returns whether it used its turn for that.
+    private func fallBack(_ e: Int) -> Bool {
+        let pod = units[e].pod
+        guard living(pod: pod) == [e], units.contains(where: { $0.pod == pod && !$0.alive }) else { return false }
+        let others = living(.enemy).filter { $0 != e }
+        if !alone.contains(e), !others.isEmpty { alone.insert(e); if roll(2) == 0 { runs.insert(e) } }
+        guard runs.contains(e), !others.isEmpty else { return false }
+        let far = field.reach(from: units[e].at, limit: .infinity, blocked: taken(except: e)), way = reach(e)
+        let friend = others.min { field.distance(units[e].at, units[$0].at) < field.distance(units[e].at, units[$1].at) }!
+        if let end = field.nearest(field.places[units[friend].at].position, in: far.cost.keys), let stop = far.route(to: end).last(where: { way.cost[$0] != nil }), stop != units[e].at {
+            units[e].dashed = way.cost[stop]! > units[e].kind.steps
+            units[e].actions = units[e].dashed ? 0 : 1
+            walk(e, way.route(to: stop))
+        }
+        guard units[e].alive, field.distance(units[e].at, units[friend].at) <= 4 else { return units[e].actions == 0 }
+        runs.remove(e)
+        units[e].pod = units[friend].pod
+        for clue in units[e].clues { tell(friend, clue) }
+        settle()
+        return units[e].actions == 0
+    }
 }
 
 extension Battle {
-    /// The statue, where the charge goes at its foot, and the side the squad comes from.
-    static let objective = Point(768, 0, 16), monument = Point(672, 96, 80), approach = Point(-384, -2688, 0)
+    /// The statue, and where the charge goes at its foot.
+    static let objective = Point(768, 0, 16), monument = Point(672, 96, 80)
 
-    /// Gatecrasher as the game lays it out: the squad on one side, and each group somewhere in its own strip of ground around the statue.
+    /// Gatecrasher as the game lays it out: the squad at one of the map's starting points, and each group somewhere in its own strip of ground around the statue.
     convenience init(field: Field, rules: Rules, seed: UInt64) {
         var dice = Dice(state: seed ^ 0x5EED)
-        let gap = Self.approach - Self.objective, way = Point(gap.x, gap.y, 0) / length(Point(gap.x, gap.y, 0)), side = Point(-way.y, way.x, 0)
-        func far(_ i: Int, _ p: Point) -> Float { let q = field.places[i].position - p; return length(Point(q.x, q.y, q.z * 3)) }
-        let start = Self.objective + way * rules.start * Field.tile
-        // The start must be part of the main ground, not a shut-off corner.
-        let near = field.places.indices.sorted { far($0, start) < far($1, start) }.prefix(60)
-        let first = near.first { field.reach(from: $0, limit: 15).cost.count > 120 } ?? near.first!
-        let ground = field.reach(from: first, limit: .infinity).cost.keys.sorted()
-        func spots(_ middle: Int, _ count: Int) -> [Int] {
-            field.reach(from: middle, limit: 5).cost.sorted { ($0.value, $0.key) < ($1.value, $1.key) }.map(\.key)
-                .filter { i in let p = field.places[i].position; return (Int(p.x / Field.tile) + Int(p.y / Field.tile)) % 2 == 0 }.prefix(count).map { $0 }
-        }
-        let grounds = rules.zones.map { zone in
-            ground.filter { i in
-                let p = (field.places[i].position - Self.objective) / Field.tile
-                return abs(dot(p, way) - zone.along) <= zone.depth / 2 && abs(dot(p, side)) <= zone.width / 2
+        let near = Dictionary(grouping: field.places.indices) { Self.cell(field.places[$0].position) }
+        /// Floor within two tiles and two levels of a point.
+        func floor(_ p: Point) -> [Int] {
+            let (x, y) = (Self.cell(p).x, Self.cell(p).y)
+            return (x - 2...x + 2).flatMap { x in (y - 2...y + 2).flatMap { near[SIMD2(x, $0)] ?? [] } }.filter { i in
+                let gap = field.places[i].position - p
+                return length(Point(gap.x, gap.y, 0)) <= 2 * Field.tile && abs(gap.z) <= 2 * Self.metre
             }
         }
-        let pods = zip(rules.pods, grounds).map { pod, ground in
-            Array(zip(pod, spots(ground.filter { field.reach(from: $0, limit: 4).cost.count > 20 }.randomElement(using: &dice) ?? first, pod.count)))
+        // The best distance wins most often, but chance has a say. A start must lie far enough away and have room for everyone.
+        func score(_ p: Point) -> Float {
+            let far = length(p - Self.objective) / Field.tile, gap = abs(far * far - rules.start * rules.start)
+            return (far < rules.least ? 0 : far * far / (far * far + gap)) + Float.random(in: 0...1, using: &dice) * 0.6
         }
-        self.init(field: field, numbers: rules.numbers, minds: rules.minds, squad: Array(zip(rules.squad, spots(first, rules.squad.count))), pods: pods,
-                  grounds: grounds.map(Set.init), charge: Charge(at: Self.monument), seed: seed)
+        let starts = rules.spawns.map { Point($0[0], $0[1], $0[2]) }.filter { length($0 - Self.objective) / Field.tile >= rules.least }
+        let ranked = starts.map { (at: $0, score: score($0)) }.sorted { $0.score > $1.score }.map(\.at)
+        let home = ranked.first { floor($0).count >= rules.squad.count } ?? ranked.first ?? Point(-384, -2688, 0)
+        let squad = Array(floor(home).shuffled(using: &dice).prefix(rules.squad.count))
+        let gap = home - Self.objective, way = Point(gap.x, gap.y, 0) / length(Point(gap.x, gap.y, 0)), side = Point(-way.y, way.x, 0)
+        let ground = field.reach(from: squad[0], limit: .infinity).cost.keys.sorted()
+        var used = Set(squad)
+        let pods = zip(rules.pods, rules.zones).map { pod, zone -> [(Kind, Int)] in
+            let strip = ground.filter { i in
+                let p = (field.places[i].position - Self.objective) / Field.tile
+                return abs(dot(p, way) - zone.along) <= zone.depth / 2 && abs(dot(p, side)) <= zone.width / 2 && field.reach(from: i, limit: 4).cost.count > 20
+            }
+            let middle = strip.randomElement(using: &dice) ?? ground[ground.count / 2]
+            let spots = field.reach(from: middle, limit: 5).cost.sorted { ($0.value, $0.key) < ($1.value, $1.key) }.map(\.key).filter { !used.contains($0) }
+            let mine = Array(zip(pod, spots))
+            used.formUnion(mine.map(\.1))
+            return mine
+        }
+        self.init(field: field, numbers: rules.numbers, minds: rules.minds, squad: Array(zip(rules.squad, squad)), pods: pods,
+                  zones: rules.zones, goal: Self.objective, charge: Charge(at: Self.monument), seed: seed)
     }
+
+    private static func cell(_ p: Point) -> SIMD2<Int> { SIMD2(Int((p.x / Field.tile).rounded(.down)), Int((p.y / Field.tile).rounded(.down))) }
 }

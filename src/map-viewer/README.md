@@ -34,14 +34,16 @@ Click a tile to move, or a soldier to select one. Blue tiles cost one action and
 - **Mission:** plant the charge at the foot of the statue and kill every enemy, in either order. Planting needs one action left but does not use it, and it gives the squad away.
 - **Destruction:** a grenade breaks every object in its blast that is weak enough, and a missed shot may break the one that it lands on. Damage to objects does not add up, and misses spare the cover that the squad is using. Destroyed objects leave no cover.
 - **Will and bleeding out:** soldiers start with a random will. It drops when they first meet an enemy group or are wounded. A soldier who would die may bleed out instead, with a better chance for more will, and lives for four more turns. The squad loses when nobody is left who can act. New rookies cannot panic on this mission in the game, so there is no panic here.
-- **Enemies:** a patrol of three and a guard group of three walk their own strips of ground. A group that meets the squad runs for cover at once. Noise and fallen friends draw in groups that have not.
+- **Movement:** soldiers walk or climb up to 64 units higher, climb over low walls, and drop down by up to 640 units, each for one step. A hidden soldier goes around the red tiles when it can. Falling hurts when the floor is destroyed.
+- **Starting places:** the squad starts at one of the map's own starting points. Distance from the statue and some chance pick it.
+- **Enemies:** a patrol of three and a guard group of three walk between the corners of their own strips of ground, which lie across the line from the statue to the squad. They come looking when nothing happens for a while or when the squad slips past. The last of a group may run and join another. A group that meets the squad runs for cover at once. Noise and fallen friends draw in groups that have not.
 - **Decisions:** `Mind.swift` runs the game's decision trees. They cover jobs, targets, marking, overwatch, and the scores for each place to move to.
 
 What still differs from the game:
 
 - The game's own code for sight, routes, cover angles and patrol routes is compiled and cannot be read as script. This follows its known behaviour, on tiles that are estimated from the map.
 - A wall shelters a unit from everyone beyond its line. That reading fits the game's settings for cover angles, but it has not been compared with the game.
-- Objects do not burn or explode, windows break at the first hit that is strong enough, and a falling floor does no damage. Nobody can be carried. The mission has no reinforcements in the game either.
+- Objects do not burn or explode, windows break at the first hit that is strong enough, and a soldier who falls does not hurt the one below. Nobody can be carried. The mission has no reinforcements in the game either.
 - A grenade needs a clear line to where it lands.
 - Enemies never use their grenade, which the game also rules out for this officer on Veteran.
 
@@ -64,7 +66,7 @@ The viewer mixes the two nearest frames, and fades from one clip to the next in 
 
 ## What is approximate
 
-- Standing places, cover and steps are worked out from the drawn meshes by `Field.swift`. They have not been compared with the game's own tile data. Climbing covers low walls and ledges only, at the cost of a plain step. Ladders and drops are missing.
+- Standing places, cover and steps are worked out from the drawn meshes by `Field.swift`. They have not been compared with the game's own tile data. Anything low enough can be climbed, while in the game the map says what can. Ladders are missing.
 - The building and road choices are one fixed, legal set. The game picks them at random.
 - Lighting is one sun, one shadow map and a plain sky, not the game's lighting.
 - Strength of lights and signs in daylight is one guessed number, `glow_scale` in `Shaders.metal`.

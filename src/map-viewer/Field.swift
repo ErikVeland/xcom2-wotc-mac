@@ -149,18 +149,34 @@ final class Field {
     }
 
     func reach(from start: Int, limit: Float, blocked: Set<Int> = []) -> Reach {
-        var out = Reach(), open = [start]
+        var out = Reach(), open = [(cost: Float(0), at: start)]  // a heap with the nearest place first
         out.cost[start] = 0
-        while !open.isEmpty {
-            let k = open.indices.min { out.cost[open[$0]]! < out.cost[open[$1]]! }!
-            let i = open.remove(at: k), base = out.cost[i]!
+        func before(_ a: Int, _ b: Int) -> Bool { (open[a].cost, open[a].at) < (open[b].cost, open[b].at) }
+        while let (base, i) = open.first {
+            open.swapAt(0, open.count - 1)
+            open.removeLast()
+            var k = 0
+            while true {
+                var least = k
+                for child in [2 * k + 1, 2 * k + 2] where child < open.count && before(child, least) { least = child }
+                if least == k { break }
+                open.swapAt(k, least)
+                k = least
+            }
+            if base > out.cost[i]! { continue }  // a shorter way was found since
             for (j, c) in links[i] where base + c <= limit && !blocked.contains(j) && base + c < out.cost[j] ?? .infinity {
-                if out.cost[j] == nil { open.append(j) }
                 out.cost[j] = base + c
                 out.from[j] = i
+                open.append((base + c, j))
+                var k = open.count - 1
+                while k > 0, before(k, (k - 1) / 2) { open.swapAt(k, (k - 1) / 2); k = (k - 1) / 2 }
             }
         }
         return out
+    }
+
+    func nearest(_ p: Point, in some: some Sequence<Int>) -> Int? {
+        some.min { (length(places[$0].position - p), $0) < (length(places[$1].position - p), $1) }
     }
 
     func clear(_ a: Point, _ b: Point) -> Bool { solid.clear(a, b) }

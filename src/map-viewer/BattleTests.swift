@@ -63,8 +63,8 @@ private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: Int = 
 }
 private func grunt(_ name: String, health: Int = 5, mobility: Float = 12) -> Kind { kind(name, health: health, mind: "Grunt", mobility: mobility) }
 private func post(_ name: String) -> Kind { grunt(name, mobility: 0) }  // one that stays put
-private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]], grounds: [Set<Int>] = [], hidden: Bool = false, seed: UInt64 = 1) -> Battle {
-    Battle(field: f, numbers: numbers, minds: minds, squad: squad, pods: pods, grounds: grounds, hidden: hidden, seed: seed)
+private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]], zones: [Rules.Zone] = [], goal: Point = .zero, hidden: Bool = false, seed: UInt64 = 1) -> Battle {
+    Battle(field: f, numbers: numbers, minds: minds, squad: squad, pods: pods, zones: zones, goal: goal, hidden: hidden, seed: seed)
 }
 
 @main enum Tests {
@@ -183,9 +183,9 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
 
     static func reactions() {
         // A tall screen hides the enemy, who walks out from behind it on patrol.
-        let n = 20, f = arena(n, walls: (6..<n).map { (x: 9, y: $0, height: Float(200)) }), ground: Set<Int> = [14 * n + 3]
+        let n = 20, f = arena(n, walls: (6..<n).map { (x: 9, y: $0, height: Float(200)) })
         func start(hidden: Bool) -> Battle {
-            let b = battle(f, [(kind("A", health: 50, aim: 300, damage: 9), 4 * n + 5)], [[(grunt("B"), 14 * n + 10)]], grounds: [ground], hidden: hidden, seed: 3)
+            let b = battle(f, [(kind("A", health: 50, aim: 300, damage: 9), 4 * n + 5)], [[(grunt("B"), 14 * n + 10)]], zones: [Rules.Zone(along: 0, width: 0, depth: 0)], goal: f.places[14 * n + 3].position, hidden: hidden, seed: 3)
             b.watch(0)
             _ = b.takeEvents()
             b.endTurn()
@@ -363,7 +363,7 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
             let f = arena(24, walls: walls)
             func fight() -> ([Event], Side?) {
                 let b = battle(f, (0..<4).map { (kind("S\($0)", grenade: true), $0) }, [(0..<2).map { (grunt("T\($0)", health: 6), 12 * 24 + 20 + $0) }, (0..<3).map { (grunt("U\($0)"), 23 * 24 + 20 + $0) }],
-                               grounds: [Set(10 * 24..<16 * 24), Set(20 * 24..<24 * 24)], hidden: true, seed: UInt64(seed))
+                               zones: [Rules.Zone(along: 3, width: 16, depth: 6), Rules.Zone(along: -4, width: 16, depth: 4)], goal: f.places[16 * 24 + 12].position, hidden: true, seed: UInt64(seed))
                 var log: [Event] = []
                 for _ in 0..<80 where b.winner == nil {
                     for u in b.living(.squad) where b.winner == nil && b.units[u].alive {

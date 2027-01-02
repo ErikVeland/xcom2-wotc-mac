@@ -14,9 +14,11 @@ from upk import Decoder
 
 PLOT = "plot_cty_gatecrasher_plaza"
 # One legal choice per building slot. The game picks these at random.
-PARCELS = {"XComParcel_9": "md_monument_01", "XComParcel_10": "md_clothingstore_01",
-           "XComParcel_11": "md_restaurant_01", "XComParcel_4": "md_fastfood_01",
-           "XComParcel_1": "sm_coffeeshop_01"}
+# The turn makes the building's front face a side that the slot allows. A slot's own turn does not count.
+PARCELS = {"XComParcel_9": ("md_monument_01", 32768), "XComParcel_10": ("md_clothingstore_01", 32768),
+           "XComParcel_11": ("md_restaurant_01", 32768), "XComParcel_4": ("md_fastfood_01", 16384),
+           "XComParcel_1": ("sm_coffeeshop_01", 32768)}
+START = (-3072, -3072, -64), (0, 3072, 768)  # the part of the plot where the squad may start
 TILE = 96.0
 AREA = (-3072, -3072), (72, 72)  # the plot's playable square: corner, and size in tiles
 # Pixels along one side of a block, and bytes in a block.
@@ -53,14 +55,27 @@ def layout(lib, config):
         v = lib.values(p, r)
         at = lib.place(v, {k: ACTOR[k] for k in ("Location", "Rotation")})
         if cls == "XComParcel":
-            # These maps face north and every slot in this plot allows south, so turn them round.
-            out.append((PARCELS[p.name(r)], matrix({"rot": (0, 32768, 0)}) @ at))
+            building, turn = PARCELS[p.name(r)]
+            out.append((building, matrix({"rot": (0, turn, 0), "pos": at[3, :3]})))
             continue
         key = (text(v, "strPCPType"), text(v, "strTurnType"), *(v[k][0].i32(v[k][1]) for k in ("iWidth", "iLength")))
         if not choices[key]:
             raise ValueError(f"no map piece for {key}")
         out.append((choices[key][used[key] % len(choices[key])], at))
         used[key] += 1
+    return out
+
+
+def starts(lib, levels):
+    """The places in the plot where the squad may start."""
+    out = []
+    for name, at in levels:
+        p = lib.package(name)
+        for r in range(1, len(p.exports)):
+            if p.cls(r) == "XComGroupSpawn" and not p.name(r).startswith("Default__"):
+                spot = (lib.place(lib.values(p, r), {"Location": "pos"}) @ at)[3, :3]
+                if (spot >= START[0]).all() and (spot <= START[1]).all():
+                    out.append(spot.round(2).tolist())
     return out
 
 
@@ -210,7 +225,7 @@ def main():
             "instances": [out.add(b"".join(blob)), n], "area": [*AREA[0], *AREA[1]], "objects": objects,
             "paint": [out.add(b"".join(paints)), painted],
             "triangles": [out.add(solid.astype("<f4").tobytes()), out.add(np.concatenate(owner).tobytes()), len(solid)],
-            "rules": {**rules(a.game / "config"), "looks": looks},
+            "rules": {**rules(a.game / "config"), "spawns": starts(lib, levels), "looks": looks},
             "figures": [out.add(b"".join(corners[0])), out.add(b"".join(corners[1])), people[1]],
             "textures": textures, "materials": materials, "draws": rows}
     text_at = out.add(json.dumps(head).encode())
