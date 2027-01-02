@@ -63,6 +63,9 @@ struct Unit {
 }
 
 struct Odds: Equatable { var hit = 0, critical = 0, graze = 0, cover = 0; var flanked = false }
+/// The explosive that the squad has come to plant, and the places it can be planted from.
+struct Charge { let at: Point, from: Set<Int>; var planted = false }
+
 enum Outcome: Equatable {
     case miss, graze(Int), hit(Int), critical(Int)
     var damage: Int { switch self { case .miss: 0; case .graze(let n), .hit(let n), .critical(let n): n } }
@@ -71,7 +74,7 @@ struct Blow: Equatable { let unit, damage: Int }
 
 /// What happened, in order, for the screen to play back.
 enum Event: Equatable {
-    case walk(Int, [Int]), shot(Int, Int, Outcome, reaction: Bool), thrown(Int, Int, [Blow]), fell(Int), note(Int, String)
+    case walk(Int, [Int]), shot(Int, Int, Outcome, reaction: Bool), thrown(Int, Int, [Blow]), planted(Int), fell(Int), note(Int, String)
     case exposed(Int), noticed([Int]), inView([Int]), turn(Side), over(won: Bool)
 }
 
@@ -92,6 +95,7 @@ final class Battle {
     static let metres: Float = 1.5, metre: Float = 64  // metres in a tile, and the map's units in a metre
     let field: Field, numbers: Numbers, minds: Minds
     private(set) var units: [Unit], turn = Side.squad, round = 1, winner: Side?
+    private(set) var charge: Charge?
     private(set) var inView: [Int] = []           // enemies that the squad sees now
     private(set) var revealed: [Bool]             // for each group: whether it has met the squad
     private(set) var culprit = -1, uncovered: Set<Int> = []  // who set off the group that is running for cover, and who was hidden until then
@@ -100,11 +104,11 @@ final class Battle {
     private var dice: Dice, events: [Event] = [], alarmed: [Int] = [], bumped: Set<Int> = []
     private var missStreak = 0, hitStreak = 0, posts: Posts, running = false
 
-    init(field: Field, numbers: Numbers, minds: Minds, squad: [(Kind, Int)], pods: [[(Kind, Int)]], grounds: [Set<Int>] = [], hidden: Bool = true, seed: UInt64) {
+    init(field: Field, numbers: Numbers, minds: Minds, squad: [(Kind, Int)], pods: [[(Kind, Int)]], grounds: [Set<Int>] = [], charge: Charge? = nil, hidden: Bool = true, seed: UInt64) {
         (self.field, self.numbers, self.minds) = (field, numbers, minds)
         dice = Dice(state: seed)
         revealed = pods.map { _ in false }
-        self.grounds = grounds
+        (self.grounds, self.charge) = (grounds, charge)
         posts = Posts(slots: minds.jobs.count)
         func unit(_ k: Kind, _ at: Int, _ side: Side, _ pod: Int) -> Unit {
             Unit(kind: k, side: side, pod: pod, at: at, health: k.health, ammo: k.clip, grenades: k.grenade == nil ? 0 : 1)
@@ -243,6 +247,19 @@ final class Battle {
         return true
     }
 
+    /// Planting needs an action left, but does not use it up. Everyone hidden is found out.
+    func canPlant(_ u: Int) -> Bool { ready(u) && units[u].side == .squad && charge.map { !$0.planted && $0.from.contains(units[u].at) } == true }
+    @discardableResult func plant(_ u: Int) -> Bool {
+        guard canPlant(u) else { return false }
+        charge!.planted = true
+        events.append(.planted(u))
+        if units[u].hidden { expose(u) }
+        look()
+        settle()
+        finish()
+        return true
+    }
+
     func canMark(_ u: Int) -> [Int] {
         units[u].kind.marks && units[u].markReady == 0 && ready(u) ? targets(u).filter { units[$0].marked == 0 } : []
     }
@@ -354,10 +371,14 @@ final class Battle {
                 tell(e, clue(units[t].alive ? .mateHurt : units[e].pod == units[t].pod ? .shotAt : .corpse))
             }
         }
-        if winner == nil, living(units[t].side).isEmpty {
-            winner = units[t].side == .squad ? .enemy : .squad
-            events.append(.over(won: winner == .squad))
-        }
+        finish()
+    }
+
+    /// The squad wins when no enemy is left and the charge is planted, in either order.
+    private func finish() {
+        guard winner == nil else { return }
+        if living(.squad).isEmpty { winner = .enemy } else if living(.enemy).isEmpty, charge?.planted != false { winner = .squad } else { return }
+        events.append(.over(won: winner == .squad))
     }
 
     // MARK: What the enemy knows
@@ -496,7 +517,8 @@ final class Battle {
 }
 
 extension Battle {
-    static let objective = Point(768, 0, 16), approach = Point(-384, -2688, 0)  // the statue, and the side the squad comes from
+    /// The statue, where the charge goes at its foot, and the side the squad comes from.
+    static let objective = Point(768, 0, 16), monument = Point(672, 96, 80), approach = Point(-384, -2688, 0)
 
     /// Gatecrasher as the game lays it out: the squad on one side, and each group somewhere in its own strip of ground around the statue.
     convenience init(field: Field, rules: Rules, seed: UInt64) {
@@ -521,7 +543,11 @@ extension Battle {
         let pods = zip(rules.pods, grounds).map { pod, ground in
             Array(zip(pod, spots(ground.filter { field.reach(from: $0, limit: 4).cost.count > 20 }.randomElement(using: &dice) ?? first, pod.count)))
         }
+        let foot = field.places.indices.filter { i in
+            let gap = field.places[i].position - Self.monument
+            return length(Point(gap.x, gap.y, 0)) < Field.tile * 0.75 && abs(gap.z) < 90
+        }
         self.init(field: field, numbers: rules.numbers, minds: rules.minds, squad: Array(zip(rules.squad, spots(first, rules.squad.count))), pods: pods,
-                  grounds: grounds.map(Set.init), seed: seed)
+                  grounds: grounds.map(Set.init), charge: Charge(at: Self.monument, from: Set(foot)), seed: seed)
     }
 }

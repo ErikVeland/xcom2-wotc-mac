@@ -15,14 +15,14 @@ sh build.sh
 sh build.sh test            # checks the battle rules
 ./viewer gatecrasher.pack --shot picture.png --frames 200   # saves a picture and prints GPU times
 ./viewer gatecrasher.pack --moment shot --shot picture.png   # also squad, walk, enemy and fallen
-python3 -m unittest test_rules test_scene test_tiles test_recipes test_skeletal
+python3 -m unittest test_rules test_scene test_recipes test_skeletal
 ```
 
 `GAME_FOLDER` is the folder that holds `cookedpcconsole` and `config`. Packs and pictures contain game art, so keep them to yourself. Git ignores both here.
 
 ## Play
 
-Click a tile to move, or a soldier to select one. Blue tiles cost one action and yellow ones two. While the squad is hidden, an enemy would notice a soldier on a red tile. Tab picks the next soldier. F aims at an enemy and 1 fires. 2 is overwatch, 3 reloads, 4 hunkers down, 5 picks a place for the grenade, and Return ends your turn. R starts again after a battle. WASD moves the camera, dragging or Q and E turns it, and scrolling zooms.
+Click a tile to move, or a soldier to select one. Blue tiles cost one action and yellow ones two. While the squad is hidden, an enemy would notice a soldier on a red tile. Tab picks the next soldier. 1 aims at the easiest target and fires when pressed again. F picks another target, and clicking an enemy works too. 2 is overwatch, 3 reloads, 4 hunkers down, 5 picks a place for the grenade, 6 plants the charge, and Return ends your turn. R starts again after a battle. WASD moves the camera, dragging or Q and E turns it, and scrolling zooms.
 
 ## Rules
 
@@ -31,14 +31,15 @@ Click a tile to move, or a soldier to select one. Blue tiles cost one action and
 - **Hit chance:** aim, range, height, cover, the bonus for a shot nearly along the cover, hunkering and marks. One roll picks a hit, a critical hit, a graze or a miss. As in the game, a struggling squad gets hidden help that the shown odds leave out.
 - **Actions:** shots, overwatch, grenades and hunkering end a soldier's turn. Reloading does not. Mobility is in metres, so 12 is eight tiles.
 - **Concealment:** the squad starts hidden. It is found out, all at once, when a soldier attacks or stands without cover within eight tiles of an enemy that sees them.
-- **Enemies:** a patrol of two and a guard group of three walk their own strips of ground. A group that meets the squad runs for cover at once. Noise and fallen friends draw in groups that have not.
+- **Mission:** plant the charge at the foot of the statue and kill every enemy, in either order. Planting needs one action left but does not use it, and it gives the squad away.
+- **Enemies:** a patrol of three and a guard group of three walk their own strips of ground. A group that meets the squad runs for cover at once. Noise and fallen friends draw in groups that have not.
 - **Decisions:** `Mind.swift` runs the game's decision trees. They cover jobs, targets, marking, overwatch, and the scores for each place to move to.
 
 What still differs from the game:
 
 - The game's own code for sight, routes, cover angles and patrol routes is compiled and cannot be read as script. This follows its known behaviour, on tiles that are estimated from the map.
 - A wall shelters a unit from everyone beyond its line. That reading fits the game's settings for cover angles, but it has not been compared with the game.
-- Nothing is destroyed, so grenades and shots do not remove cover. There is no climbing, no bleeding out, no will or panic, no mission objective and no reinforcements.
+- Nothing is destroyed, so grenades and shots do not remove cover. There is no bleeding out, will or panic. The mission has no reinforcements in the game either.
 - A grenade needs a clear line to where it lands.
 - Enemies never use their grenade, which the game also rules out for this officer on Veteran.
 
@@ -61,7 +62,7 @@ The viewer mixes the two nearest frames, and fades from one clip to the next in 
 
 ## What is approximate
 
-- Standing places, cover and steps are estimated from the drawn meshes by `tiles.py`. They have not been compared with the game's own tile data. Ladders, climbing and jumping are missing.
+- Standing places, cover and steps are worked out from the drawn meshes by `Field.swift`. They have not been compared with the game's own tile data. Climbing covers low walls and ledges only, at the cost of a plain step. Ladders and drops are missing.
 - The building and road choices are one fixed, legal set. The game picks them at random.
 - Lighting is one sun, one shadow map and a plain sky, not the game's lighting.
 - Strength of lights and signs in daylight is one guessed number, `glow_scale` in `Shaders.metal`.

@@ -15,7 +15,8 @@ struct Pack: Decodable {
         let colour, normal: [Int], masks, extra: Int  // texture numbers, or one of the built-in ones below zero
         let tint, glow, reflect, metal, tile, sharp: [Float], rough: Float
     }
-    let vertices, indices, instances, places, paint, triangles: [Int]
+    let vertices, indices, instances, area, paint, triangles: [Int]
+    let objects: [String]
     let figures: [Int]  // where the corners and indices of all soldiers are, and the number of indices
     let rules: Stage.Script
     let textures: [Texture]
@@ -24,7 +25,7 @@ struct Pack: Decodable {
 }
 
 // These match the structs in Shaders.metal.
-struct Instance { var row0, row1, row2, row3: SIMD4<Float>; var material, paint, painted, pad: UInt32 }
+struct Instance { var row0, row1, row2, row3: SIMD4<Float>; var material, paint, painted, object: UInt32 }
 struct Material {
     var colour, normal: (MTLResourceID, MTLResourceID, MTLResourceID), masks, extra: MTLResourceID
     var tint, glow, reflect, metal: SIMD4<Float>
@@ -94,7 +95,7 @@ final class Renderer {
 
         let data = try Data(contentsOf: url, options: .alwaysMapped)
         func number(_ at: Int) -> Int { data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: at, as: UInt64.self)) } }
-        guard data.count > 24, data.prefix(7) == Data("GCPACK3".utf8) else { stop("Not a map pack from this version of pack.py.") }
+        guard data.count > 24, data.prefix(7) == Data("GCPACK4".utf8) else { stop("Not a map pack from this version of pack.py.") }
         let pack = try JSONDecoder().decode(Pack.self, from: data.subdata(in: number(8)..<number(8) + number(16)))
 
         func buffer(_ offset: Int, _ length: Int) -> MTLBuffer {
@@ -166,22 +167,14 @@ final class Renderer {
         let all = shown.contents().bindMemory(to: UInt32.self, capacity: spheres.count)
         for i in 0..<spheres.count { all[i] = UInt32(i) }  // the first part lists everything, for shadows
         markBuffer = device.makeBuffer(length: Self.ahead * Self.markLimit * MemoryLayout<Mark>.stride, options: .storageModeShared)!
-        let places = (0..<pack.places[1]).map { i in
-            data.withUnsafeBytes { raw in
-                let at = pack.places[0] + i * 32
-                func whole(_ k: Int) -> Int { Int(raw.loadUnaligned(fromByteOffset: at + k, as: Int32.self)) }
-                func real(_ k: Int) -> Float { raw.loadUnaligned(fromByteOffset: at + k, as: Float.self) }
-                return Place(position: SIMD3(real(0), real(4), real(8)), step: [whole(12), whole(16), whole(20), whole(24)],
-                             cover: (28..<32).map { Int(raw[at + $0]) })
-            }
-        }
-        let triangles = data.withUnsafeBytes { raw in
-            (0..<pack.triangles[1] * 3).map { i in
+        let (triangles, owner) = data.withUnsafeBytes { raw in
+            ((0..<pack.triangles[2] * 3).map { i in
                 let p = raw.loadUnaligned(fromByteOffset: pack.triangles[0] + i * 12, as: (Float, Float, Float).self)
                 return Point(p.0, p.1, p.2)
-            }
+            }, (0..<pack.triangles[2]).map { raw.loadUnaligned(fromByteOffset: pack.triangles[1] + $0 * 4, as: Int32.self) })
         }
-        (field, rules) = (Field(places: places, triangles: triangles), pack.rules)
+        field = Field(triangles: triangles, owner: owner, corner: SIMD2(Float(pack.area[0]), Float(pack.area[1])), wide: pack.area[2], deep: pack.area[3])
+        rules = pack.rules
         let figureVertices = buffer(pack.figures[0], pack.figures[1] - pack.figures[0])
         figureIndices = buffer(pack.figures[1], pack.figures[2] * 4)
         bones = device.makeBuffer(length: Self.ahead * Self.figureLimit * Self.boneBytes, options: .storageModeShared)!
@@ -447,8 +440,8 @@ final class MapView: NSView {
     private var stage: Stage
     private let label = NSTextField(wrappingLabelWithString: "")
     private var seed: UInt64
-    private var pointer: SIMD2<Float>?, dragged = false, goal: SIMD3<Float>?
-    private var held = Set<String>(), link: CADisplayLink?, last = CACurrentMediaTime()
+    private var pointer: SIMD2<Float>?, pressed: NSPoint?, dragged = false, goal: SIMD3<Float>?
+    private var held = Set<String>(), tapped: [String] = [], link: CADisplayLink?, last = CACurrentMediaTime()
 
     init(renderer: Renderer, camera: Camera, seed: UInt64, size: NSSize) {
         (self.renderer, self.camera, self.seed) = (renderer, camera, seed)
@@ -460,7 +453,7 @@ final class MapView: NSView {
         label.font = .monospacedSystemFont(ofSize: 15, weight: .medium)
         label.textColor = .white
         label.drawsBackground = true; label.backgroundColor = NSColor.black.withAlphaComponent(0.6)
-        label.frame = NSRect(x: 16, y: 16, width: size.width - 32, height: 44)
+        label.frame = NSRect(x: 16, y: 16, width: size.width - 32, height: 66)
         label.autoresizingMask = [.width, .maxYMargin]
         addSubview(label)
         renderer.queue.addResidencySet(metal.residencySet)
@@ -474,7 +467,10 @@ final class MapView: NSView {
         link?.add(to: .main, forMode: .common)
     }
 
-    override func keyDown(with event: NSEvent) { if let k = event.charactersIgnoringModifiers?.lowercased() { held.insert(k) } }
+    override func keyDown(with event: NSEvent) {
+        guard !event.isARepeat, let k = event.charactersIgnoringModifiers?.lowercased() else { return }
+        held.insert(k); tapped.append(k)  // a quick tap can be over before the next frame
+    }
     override func keyUp(with event: NSEvent) { if let k = event.charactersIgnoringModifiers?.lowercased() { held.remove(k) } }
     override func resignFirstResponder() -> Bool { held.removeAll(); return true }
     override func scrollWheel(with event: NSEvent) {
@@ -490,7 +486,7 @@ final class MapView: NSView {
         return SIMD2(Float(p.x / max(bounds.width, 1)) * 2 - 1, Float(p.y / max(bounds.height, 1)) * 2 - 1)
     }
     override func mouseMoved(with event: NSEvent) { pointer = point(event) }
-    override func mouseDown(with event: NSEvent) { dragged = false }
+    override func mouseDown(with event: NSEvent) { (dragged, pressed) = (false, event.locationInWindow) }
     override func mouseUp(with event: NSEvent) {
         pointer = point(event)
         if !dragged { aim(); stage.click() }
@@ -500,6 +496,8 @@ final class MapView: NSView {
         stage.point(from: camera.eye, along: camera.ray(pointer, aspect: Float(bounds.width / max(bounds.height, 1))), below: camera.cut)
     }
     override func mouseDragged(with event: NSEvent) {
+        // A hand that shakes a little still means a click.
+        if let p = pressed, !dragged, hypot(event.locationInWindow.x - p.x, event.locationInWindow.y - p.y) < 6 { return }
         dragged = true
         camera.turn += Float(event.deltaX) * 0.006
         camera.tilt = min(max(camera.tilt + Float(event.deltaY) * 0.006, 0.08), 1.55)
@@ -513,7 +511,7 @@ final class MapView: NSView {
         camera.target += (ahead * axis("w", "s") + camera.right * axis("d", "a")) * dt * camera.distance * 0.7
         camera.turn += axis("e", "q") * dt * 1.6
         // Each step is one storey, so roofs can be lifted off.
-        for (key, step) in [("[", Float(-1)), ("]", 1)] where held.remove(key) != nil {
+        for (key, step) in [("[", Float(-1)), ("]", 1)] where tapped.contains(key) {
             let level = camera.cut > 2000 ? (step < 0 ? 3 : 99) : Int((camera.cut / 288).rounded()) + Int(step)
             camera.cut = level > 6 ? 1e6 : Float(max(level, 1)) * 288
         }
@@ -523,11 +521,12 @@ final class MapView: NSView {
         guard let drawable = metal.nextDrawable() else { return }
         aim()
         stage.advance(dt)
-        for key in held where stage.press(key) { held.remove(key) }
-        if held.remove("r") != nil, stage.battle.winner != nil {
+        for key in tapped { _ = stage.press(key) }
+        if tapped.contains("r"), stage.battle.winner != nil {
             seed += 1
             stage = Stage(field: renderer.field, script: renderer.rules, seed: seed)
         }
+        tapped.removeAll()
         if let focus = stage.takeFocus() { goal = focus }
         if let goal {  // glide to whoever is acting
             camera.target += (goal - camera.target) * min(dt * 5, 1)
@@ -610,7 +609,7 @@ app.setActivationPolicy(.regular)
 app.delegate = delegate
 let view = MapView(renderer: renderer, camera: camera, seed: seed, size: NSSize(width: size[0], height: size[1]))
 let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-window.title = "Gatecrasher map (click moves, F aims, 1 fires, 2 overwatch, 3 reload, 4 hunker, Return ends turn)"
+window.title = "Gatecrasher map (click moves, F or 1 aims, 1 fires, 2 overwatch, 3 reload, 4 hunker, 5 grenade, 6 charge, Tab next soldier, Return ends turn)"
 window.contentView = view
 window.makeFirstResponder(view)
 window.center(); window.makeKeyAndOrderFront(nil)

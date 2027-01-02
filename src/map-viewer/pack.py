@@ -7,7 +7,6 @@ The pack contains game art. Keep it on your own machine.
 import argparse, collections, json, pathlib, re, struct
 import numpy as np
 import figures
-import tiles
 from recipes import SKIP, recipe
 from rules import rules
 from scene import ACTOR, Library, instances, matrix, material, mesh, texture
@@ -18,10 +17,11 @@ PLOT = "plot_cty_gatecrasher_plaza"
 PARCELS = {"XComParcel_9": "md_monument_01", "XComParcel_10": "md_clothingstore_01",
            "XComParcel_11": "md_restaurant_01", "XComParcel_4": "md_fastfood_01",
            "XComParcel_1": "sm_coffeeshop_01"}
+TILE = 96.0
 AREA = (-3072, -3072), (72, 72)  # the plot's playable square: corner, and size in tiles
 # Pixels along one side of a block, and bytes in a block.
 FORMATS = {"PF_DXT1": (4, 8), "PF_DXT3": (4, 16), "PF_DXT5": (4, 16), "PF_BC4": (4, 8), "PF_BC5": (4, 16), "PF_A8R8G8B8": (1, 4)}
-INSTANCE = [("world", "<f4", (4, 4)), ("material", "<u4"), ("paint", "<u4"), ("painted", "<u4"), ("pad", "<u4")]
+INSTANCE = [("world", "<f4", (4, 4)), ("material", "<u4"), ("paint", "<u4"), ("painted", "<u4"), ("object", "<u4")]
 
 
 def text(v, name):
@@ -83,7 +83,7 @@ def door(cls, mesh):
 def inside(corners):
     """Keep the triangles that touch the playable square."""
     t, lo = corners.reshape(-1, 3, 3), np.array(AREA[0])
-    hi = lo + np.array(AREA[1]) * tiles.TILE
+    hi = lo + np.array(AREA[1]) * TILE
     return t[((t[:, :, :2].max(1) >= lo) & (t[:, :, :2].min(1) <= hi)).all(1)]
 
 
@@ -147,7 +147,7 @@ def main():
                 materials.append({"name": key, "base": base, **values})
         return material_at[key]
 
-    placed, solid, paints, painted = 0, [], [], 0
+    objects, solid, owner, paints, painted = [], [], [], [], 0  # an object is one placed mesh
     for name, at in levels:
         for ref, over, world, cls, paint in instances(lib, lib.package(name), stats):
             t = lib.resolve(*ref)
@@ -161,8 +161,9 @@ def main():
                 vertices.append(v.tobytes()), indices.append(i.astype("<u4").tobytes())
                 nv, ni, counts[key] = nv + len(v), ni + len(i), len(v)
             base, start, sections, owner, corners = meshes[key]
-            placed += 1
+            objects.append(key)
             one = np.zeros(1, INSTANCE)
+            one["object"] = len(objects) - 1
             one["world"] = m = (world @ at).astype("<f4")
             if paint is not None and len(paint) != counts[key]:
                 problems["painted colours that do not fit the mesh"] += 1
@@ -177,6 +178,7 @@ def main():
                     draws[k, start + lo, tris * 3, base].append(one.tobytes())
                     if materials[k]["base"] != "Vegetations_VO" and not door(cls, key):  # soldiers walk through plants
                         solid.append(inside(corners[lo:lo + tris * 3] @ m[:3, :3] + m[3, :3]))
+                        owner.append(np.full(len(solid[-1]), len(objects) - 1, "<i4"))
 
     looks, people, corners = [], [0, 0], ([], [])
     for name, look in figures.LOOKS.items():
@@ -188,10 +190,6 @@ def main():
         people = [people[0] + len(v), people[1] + len(i)]
 
     solid = np.concatenate(solid)
-    at, z, cover, step = tiles.build(solid.astype(float), *AREA)
-    places = np.zeros(len(at), [("pos", "<f4", 3), ("step", "<i4", 4), ("cover", "u1", 4)])
-    places["pos"] = np.c_[np.array(AREA[0]) + (at + 0.5) * tiles.TILE, z]
-    places["step"], places["cover"] = step, cover
 
     rows, blob, n = [], [], 0
     for (k, lo, count, base), ms in sorted(draws.items(), key=lambda d: d[0]):
@@ -200,19 +198,19 @@ def main():
         n += len(ms)
     head = {"levels": [[name, at.round(4).tolist()] for name, at in levels],
             "vertices": [out.add(b"".join(vertices)), nv], "indices": [out.add(b"".join(indices)), ni],
-            "instances": [out.add(b"".join(blob)), n], "places": [out.add(places.tobytes()), len(places)],
+            "instances": [out.add(b"".join(blob)), n], "area": [*AREA[0], *AREA[1]], "objects": objects,
             "paint": [out.add(b"".join(paints)), painted],
-            "triangles": [out.add(solid.astype("<f4").tobytes()), len(solid)], "rules": {**rules(a.game / "config"), "looks": looks},
+            "triangles": [out.add(solid.astype("<f4").tobytes()), out.add(np.concatenate(owner).tobytes()), len(solid)],
+            "rules": {**rules(a.game / "config"), "looks": looks},
             "figures": [out.add(b"".join(corners[0])), out.add(b"".join(corners[1])), people[1]],
             "textures": textures, "materials": materials, "draws": rows}
     text_at = out.add(json.dumps(head).encode())
     length = out.at - text_at
     out.f.seek(0)
-    out.f.write(struct.pack("<8sQQ", b"GCPACK3\0", text_at, length))
+    out.f.write(struct.pack("<8sQQ", b"GCPACK4\0", text_at, length))
     out.f.close()
-    print(f"{len(levels)} levels, {placed} placed meshes, {len(meshes)} unique, "
+    print(f"{len(levels)} levels, {len(objects)} placed meshes, {len(meshes)} unique, "
           f"{sum(r[2] * r[5] for r in rows) // 3:,} triangles, {len(materials)} materials, {len(textures)} textures, {out.at / 1e6:.0f} MB")
-    print(f"{len(places):,} standing places, {(cover.max(1) == 1).sum():,} with half cover at best, {(cover == 2).any(1).sum():,} with full cover")
     bases = collections.Counter(m["base"] for m in materials)
     print(f"{len(paints)} objects with their own paint. Materials by base:", dict(bases.most_common()))
     print("materials without something they need:", {" / ".join(k): v for k, v in lacking.items()} or "none")

@@ -3,10 +3,11 @@ import Foundation
 
 enum Order { case press(String), click(Int), shoot(Int), toss(Int) }
 
-/// What a simple player does next: throw at a crowd, take a good shot, or else move up from cover to cover and keep watch.
+/// What a simple player does next: throw at a crowd, take a good shot, or else move up from cover to cover and keep watch. The charge comes last.
 func decide(_ stage: Stage, _ field: Field) -> Order {
     let battle = stage.battle, u = stage.chosen, unit = battle.units[u]
     guard unit.alive, unit.actions > 0 else { return .press("\r") }
+    if battle.canPlant(u) { return .press("6") }
     if unit.ammo == 0 { return .press("3") }
     let seen = battle.inView, best = battle.targets(u).max { battle.odds(u, on: $0).hit < battle.odds(u, on: $1).hit }
     if let g = unit.kind.grenade, let crowd = seen.map({ battle.units[$0].at }).first(where: { p in
@@ -14,7 +15,14 @@ func decide(_ stage: Stage, _ field: Field) -> Order {
         return battle.canThrow(u, to: p) && caught.count > 1 && !caught.contains { battle.units[$0].side == .squad }
     }) { return .toss(crowd) }
     if let best, unit.actions == 1 || battle.odds(u, on: best).hit >= 50 { return .shoot(best) }
-    let goal = battle.units[seen.first ?? battle.living(.enemy)[0]].at
+    let enemy = seen.first ?? battle.living(.enemy).first
+    if enemy == nil, let charge = battle.charge {
+        let way = field.reach(from: unit.at, limit: .infinity), near = battle.reach(u).cost
+        if let end = charge.from.min(by: { (way.cost[$0] ?? .infinity, $0) < (way.cost[$1] ?? .infinity, $1) }),
+           let next = way.route(to: end).last(where: { near[$0] != nil }), next != unit.at { return .click(next) }
+        return .press("2")
+    }
+    let goal = battle.units[enemy!].at
     func worth(_ p: Int) -> Float {
         let cover = seen.isEmpty ? [field.places[p].cover.max()!] : seen.map { field.shelter(at: p, from: battle.units[$0].at).cover }
         return cover.map { [-7.5, 3, 6][$0] }.reduce(0, +) / Float(cover.count) - abs(field.distance(p, goal) - 7)

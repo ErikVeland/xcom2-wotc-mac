@@ -71,19 +71,30 @@ final class Stage {
             return
         }
         if let u = battle.units.indices.first(where: { standing[$0] && seen[$0] && battle.units[$0].at == hover }) {
-            if battle.units[u].side == .squad { choose(u) } else { aim(u) }
+            if battle.units[u].side == .squad { choose(u) } else if aimed == u { fire() } else { aim(u) }
         } else if battle.move(chosen, to: hover) { ordered() }
     }
 
     private func aim(_ t: Int) {
-        if battle.targets(chosen).contains(t) { take(t) } else { message = "No line of sight." }
+        if battle.targets(chosen).contains(t) { take(t) } else { message = "\(battle.units[chosen].kind.name) has no line of sight to that enemy. Move closer, or press Tab for another soldier." }
+    }
+
+    /// Fire at the enemy in aim. With none, aim at the one that is easiest to hit, or say why that cannot be.
+    private func fire() {
+        let u = battle.units[chosen], seen = battle.targets(chosen)
+        lobs = []
+        if u.actions == 0 { message = "\(u.kind.name) has no actions left. Press Tab for another soldier, or Return to end your turn." }
+        else if u.ammo == 0 { message = "Out of ammunition. Press 3 to reload." }
+        else if let aimed { if battle.shoot(chosen, aimed) { ordered() } }
+        else if let best = seen.max(by: { battle.odds(chosen, on: $0).hit < battle.odds(chosen, on: $1).hit }) { take(best) }
+        else { message = battle.inView.isEmpty ? "No enemy in sight yet. Move towards the statue to find them." : "\(u.kind.name) cannot see an enemy from here. Move, or press Tab for another soldier." }
     }
 
     private func take(_ t: Int) { aimed = t; message = ""; motions[chosen].face(shown[t] - shown[chosen]) }
 
     /// Returns false for keys the battle does not use.
     func press(_ key: String) -> Bool {
-        guard ["\t", "1", "2", "3", "4", "5", "\r", "f"].contains(key) else { return false }
+        guard ["\t", "1", "2", "3", "4", "5", "6", "\r", "f"].contains(key) else { return false }
         guard mine else { return true }
         switch key {
         case "\t": nextSoldier()
@@ -95,11 +106,11 @@ final class Stage {
             lobs = field.places.indices.filter { battle.canThrow(chosen, to: $0) }
             aimed = nil
             message = lobs.isEmpty ? "No grenade left." : "Click where the grenade should land, or press 5 to keep it."
-        case "1":
-            if let aimed, battle.shoot(chosen, aimed) { ordered() } else { message = battle.units[chosen].ammo == 0 ? "Out of ammunition. Press 3 to reload." : "Pick an enemy first: click one or press F." }
+        case "1": fire()
         case "2": if battle.watch(chosen) { ordered() }
         case "3": if battle.reload(chosen) { ordered() }
         case "4": if battle.hunker(chosen) { ordered() } else { message = "Hunkering down needs cover." }
+        case "6": if battle.plant(chosen) { ordered() } else { message = battle.charge?.planted == true ? "The charge is already planted." : "Stand at the foot of the statue to plant the charge." }
         default: battle.endTurn(); ordered()
         }
         return true
@@ -166,13 +177,14 @@ final class Stage {
             shooter = u
             tracer = (shown[u] + Point(0, 0, Field.eye), end + Point(0, 0, 8), SIMD4(1, 0.75, 0.2, 0.9))
             (pending, clock) = (event, 0.6)
+        case .planted(let u): message = "\(name(u)) planted the charge on the statue."; clock = 1
         case .inView(let now): for u in seen.indices where battle.units[u].side == .enemy && standing[u] { seen[u] = now.contains(u) }
         case .exposed(let u): focus = shown[u]; message = "\(name(u)) has been found out. The squad is no longer hidden."; clock = 1
         case .noticed(let group):
             if let first = group.first(where: { seen[$0] }) { focus = shown[first] }
             message = "The enemy has seen you and runs for cover."; clock = 1
         case .turn(let side): message = side == .squad ? "Your turn." : "Enemy turn."; clock = 0.5
-        case .over(let won): message = won ? "You won. Press R for another battle." : "Your squad is lost. Press R to try again."
+        case .over(let won): message = won ? "The statue is rigged and the enemy is gone. You won. Press R for another battle." : "Your squad is lost. Press R to try again."
         }
         waiting.removeFirst()
     }
@@ -212,9 +224,12 @@ final class Stage {
         if u.grenades > 0 { text += "   Grenade" }
         if u.hidden { text += "   Hidden" }
         if u.marked > 0 { text += "   Marked" }
+        if let c = battle.charge {
+            text += c.planted ? "\nCharge planted. Kill every enemy." : battle.canPlant(chosen) ? "\nPress 6 to plant the charge." : "\nPlant the charge on the statue, and kill every enemy."
+        }
         if let aimed {
             let o = battle.odds(chosen, on: aimed), t = battle.units[aimed]
-            text += "\n\(t.kind.name): \(o.hit)% to hit, \(min(o.critical, o.hit))% critical\(o.graze > 0 ? ", \(o.graze)% graze" : ""), \(["no", "half", "full"][o.cover]) cover, health \(t.health)/\(t.kind.health). Press 1 to fire."
+            text += "\n\(t.kind.name): \(o.hit)% to hit, \(min(o.critical, o.hit))% critical\(o.graze > 0 ? ", \(o.graze)% graze" : ""), \(["no", "half", "full"][o.cover]) cover, health \(t.health)/\(t.kind.health). Press 1 or click again to fire."
         } else if !message.isEmpty { text += "\n" + message }
         return text
     }
@@ -250,6 +265,10 @@ final class Stage {
         for u in battle.units.indices where standing[u] && seen[u] { badge(u, shape) }
         if let tracer { line(tracer.from, tracer.to, 4, tracer.colour) }
         if let blast { shape(blast.at + Point(0, 0, 6), Point(blast.size, 0, 0), Point(0, blast.size, 0), SIMD4(1, 0.45, 0.1, 0.6)) }
+        if let c = battle.charge {  // blue until the real charge is there
+            shape(c.at, Point(0, 22, 0), Point(0, 0, 30), c.planted ? SIMD4(1, 0.25, 0.1, 1) : SIMD4(0.2, 0.6, 1, 0.8))
+            shape(c.at, Point(22, 0, 0), Point(0, 0, 30), c.planted ? SIMD4(1, 0.25, 0.1, 1) : SIMD4(0.2, 0.6, 1, 0.8))
+        }
         guard mine, plan else { return out }
 
         let lift = Point(0, 0, 3), one = battle.units[chosen].kind.steps

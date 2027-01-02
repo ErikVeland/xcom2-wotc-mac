@@ -68,9 +68,45 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
 
 @main enum Tests {
     static func main() {
-        sight(); paths(); cover(); odds(); orders(); reactions(); concealment(); grenades(); thinking(); groups(); unseen(); wholeBattles()
+        ground(); sight(); paths(); cover(); odds(); orders(); reactions(); concealment(); grenades(); thinking(); groups(); unseen(); objective(); wholeBattles()
         print(failures == 0 ? "All battle checks passed." : "\(failures) checks failed.")
         exit(failures == 0 ? 0 : 1)
+    }
+
+    /// Places worked out from triangles: a floor of five by five tiles with one box on it.
+    static func ground() {
+        let t = Field.tile
+        func quad(_ a: Point, _ b: Point, _ c: Point, _ d: Point) -> [Point] { [a, b, c, a, c, d] }
+        func box(_ low: Point, _ high: Point) -> [Point] {
+            func p(_ x: Int, _ y: Int, _ z: Int) -> Point { Point(x == 0 ? low.x : high.x, y == 0 ? low.y : high.y, z == 0 ? low.z : high.z) }
+            return quad(p(0, 0, 0), p(1, 0, 0), p(1, 1, 0), p(0, 1, 0)) + quad(p(0, 0, 1), p(1, 0, 1), p(1, 1, 1), p(0, 1, 1))
+                + quad(p(0, 0, 0), p(1, 0, 0), p(1, 0, 1), p(0, 0, 1)) + quad(p(1, 0, 0), p(1, 1, 0), p(1, 1, 1), p(1, 0, 1))
+                + quad(p(1, 1, 0), p(0, 1, 0), p(0, 1, 1), p(1, 1, 1)) + quad(p(0, 1, 0), p(0, 0, 0), p(0, 0, 1), p(0, 1, 1))
+        }
+        func survey(_ low: Point, _ high: Point) -> Field {
+            let floor = quad(Point(0, 0, 0), Point(5 * t, 0, 0), Point(5 * t, 5 * t, 0), Point(0, 5 * t, 0)), b = box(low, high)
+            return Field(triangles: floor + b, owner: [0, 0] + Array(repeating: 1, count: b.count / 3), corner: .zero, wide: 5, deep: 5)
+        }
+        func at(_ f: Field, _ x: Float, _ y: Float, _ z: Float = 0) -> Int? { f.places.indices.first { f.places[$0].open && length(f.places[$0].position - Point((x + 0.5) * t, (y + 0.5) * t, z)) < 1 } }
+
+        for (height, kind) in [(Float(70), 1), (200, 2)] {
+            let f = survey(Point(188, 0, 0), Point(196, 5 * t, height)), i = at(f, 1, 2)!, j = at(f, 2, 2)!
+            check(f.places[i].cover[0] == kind && f.places[i].step[0] < 0 && f.places[j].cover[2] == kind, "a wall gives cover on both sides")
+            check((f.reach(from: i, limit: 1).cost[j] != nil) == (kind == 1), "only a low wall can be climbed over")
+            check(f.remove(1) && !f.remove(1), "an object can be destroyed once")
+            check(f.places[i].cover == [0, 0, 0, 0] && f.places[i].step[0] == j, "destroyed cover leaves open ground")
+        }
+        let crate = survey(Point(2 * t, 2 * t, 0), Point(3 * t, 3 * t, 64)), top = at(crate, 2, 2, 64)!, beside = at(crate, 1, 2)!
+        check(at(crate, 2, 2) == nil, "there is no place inside a crate")
+        check(crate.reach(from: beside, limit: 1).cost[top] != nil, "a soldier can climb onto a crate")
+        crate.remove(1)
+        check(!crate.places[top].open && crate.below(top) == at(crate, 2, 2), "someone on a destroyed crate lands on the ground")
+        check(crate.reach(from: beside, limit: 1).cost[crate.below(top)!] != nil, "the ground under it can be walked on")
+        let kerb = survey(Point(2 * t, 0, -1), Point(5 * t, 5 * t, 16))
+        check(kerb.places[at(kerb, 1, 1)!].step[0] == at(kerb, 2, 1, 16), "a kerb is a step")
+        let roof = survey(Point(0, 0, 180), Point(2 * t, 5 * t, 192))
+        check(at(roof, 0, 0) != nil && at(roof, 0, 0, 192) != nil && roof.reach(from: at(roof, 1, 1)!, limit: 99).cost[at(roof, 1, 1, 192)!] == nil, "storeys are separate")
+        check(at(survey(Point(0, 0, 90), Point(t, t, 100)), 0, 0) == nil, "a low ceiling leaves no room to stand")
     }
 
     static func sight() {
@@ -233,6 +269,27 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
     }
 
     /// Both sides play themselves for many seeds. The rules must hold at every step, and every battle must end.
+    static func objective() {
+        let f = arena(12)
+        func start(_ enemy: Int, hidden: Bool = false) -> Battle {
+            Battle(field: f, numbers: numbers, minds: minds, squad: [(kind("A", aim: 200), 0), (kind("B"), 1)], pods: [[(kind("C", health: 1, mind: "Grunt", mobility: 0), enemy)]],
+                   charge: Charge(at: f.places[0].position, from: [0]), hidden: hidden, seed: 3)
+        }
+        let first = start(60)
+        check(!first.plant(1), "the charge needs the right place")
+        check(first.plant(0) && first.units[0].actions == 2, "planting costs nothing")
+        check(!first.plant(0), "there is one charge")
+        check(first.winner == nil, "enemies are left")
+        check(first.shoot(0, 2) && first.winner == .squad, "the last kill wins")
+        let last = start(60)
+        check(last.shoot(0, 2) && last.winner == nil, "the charge is left")
+        last.endTurn()
+        check(last.plant(0) && last.winner == .squad, "planting last wins")
+        let quiet = start(143, hidden: true)
+        check(quiet.units[1].hidden, "the squad starts hidden")
+        check(quiet.plant(0) && !quiet.units[1].hidden, "planting gives the squad away")
+    }
+
     static func wholeBattles() {
         var wins = 0
         for seed in 1...100 {

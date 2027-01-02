@@ -2,7 +2,7 @@
 using namespace metal;
 
 struct Vertex { packed_float3 pos; uchar4 tangent, normal; packed_float2 uv; uchar4 colour; };
-struct Instance { float4 row[4]; uint material, paint, painted, pad; };  // the engine multiplies row vectors
+struct Instance { float4 row[4]; uint material, paint, painted, object; };  // the engine multiplies row vectors
 struct Material {
     array<texture2d<float>, 3> colour, normal;  // painted layers use all three: bottom, middle, top
     texture2d<float> masks, extra;

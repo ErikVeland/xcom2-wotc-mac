@@ -4,7 +4,8 @@ import re
 import figures
 
 DIFFICULTY = 1  # Veteran, which the settings call Normal
-MISSION, SCHEDULE = "SabotageCC", "SabotageCC_D1_Standard"  # Gatecrasher
+MISSION = "SabotageCC"  # Gatecrasher
+DANGER = 1  # of the first mission, before the campaign's difficulty adds to it
 SQUAD = ["Soldier"] * 4
 LABELS = {"Soldier": "Rookie", "AdvTrooperM1": "Trooper", "AdvCaptainM1": "Officer"}
 # Which weapon settings each one's gear uses, and which decision tree. The game says this in its scripts, not its settings.
@@ -145,7 +146,8 @@ def tastes(s):
 
 def groups(s):
     """The enemy groups of the mission, and where each one starts and patrols."""
-    plan = next(r for r in s.rows("schedules", "MissionSchedules") if fields(r)["scheduleid"] == SCHEDULE)
+    danger = DANGER + int(s.value("gamedata", "CampaignDiffModOnMissionDiff"))
+    plan = next(r for r in s.rows("schedules", "MissionSchedules") if fields(r)["scheduleid"] == f"{MISSION}_D{danger}_Standard")
     depth = number(fields(plan)["encounterzonepatroldepth"])
     teams = {fields(r)["encounterid"]: listed(r, "ForceSpawnTemplateNames") for r in s.rows("encounters", "ConfigurableEncounters")}
     places = [fields(r) for r in re.findall(r"PrePlacedEncounters\[\d+\]\s*=\s*\(([^)]*)\)", plan)]
