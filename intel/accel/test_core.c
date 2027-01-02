@@ -139,8 +139,18 @@ static void test_text_and_wait(void) {
     CHECK(!x2a_should_pause(&s, t += 100000) && s.start == t);  // a gap starts a new wait
 }
 
+static void test_read_list(void) {
+    x2a_reads r = {0};
+    x2a_reads_add(&r, "/a", 0, 10), x2a_reads_add(&r, "/a", 5, X2A_BLOCK * 2), x2a_reads_add(&r, "/b", X2A_BLOCK * 200ull, 1);
+    x2a_reads_add(&r, "/a", 100, 100), x2a_reads_add(&r, "/a", X2A_BLOCK * 3ull, X2A_BLOCK), x2a_reads_add(&r, "/a", 0, 0);
+    CHECK(r.file_count == 2 && r.count == 5);
+    CHECK(x2a_reads_run(&r, 0, 8) == 3 && x2a_reads_run(&r, 0, 2) == 2 && x2a_reads_run(&r, 3, 8) == 1 && x2a_reads_run(&r, 4, 8) == 1);
+    CHECK(!strcmp(r.files[r.needs[3].file].path, "/b") && r.needs[3].block == 200 && r.needs[4].block == 3);
+}
+
 int main(void) {
     test_text_and_wait();
+    test_read_list();
     CHECK(x2a_is_mod_path(w("C:\\Feral\\Users\\Default\\AppData\\Roaming\\mods_lowercase\\268500_lowered/\\908638853\\*.*")));
     CHECK(!x2a_is_mod_path(w("..\\..\\XComGame\\Config\\*.ini")));
     CHECK(x2a_is_localization(w("..\\..\\XComGame\\Localization\\INT\\XComGame.INT")));

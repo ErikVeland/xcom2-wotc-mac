@@ -20,7 +20,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         tarfile.open(fileobj=io.BytesIO(blob)).extractall(tmp, filter='data')
         mi = next(Path(tmp).iterdir())
-        cc = [sys.executable, '-m', 'ziglang', 'cc', '-target', 'x86_64-macos.12.0', '-O2', '-fno-sanitize=all', '-I', str(mi / 'include')]
+        cc = [sys.executable, '-m', 'ziglang', 'cc', '-target', 'x86_64-macos.12.0', '-O2', '-fno-omit-frame-pointer', '-fno-sanitize=all', '-I', str(mi / 'include')]
         lib = [str(mi / 'src/static.c'), '-Wno-date-time']
         warn = ['-Wall', '-Wextra']
         subprocess.run(cc + warn + ['-fvisibility=hidden', '-dynamiclib', '-o', str(out / 'accel.dylib'), str(HERE / 'accel.c'), str(HERE / 'core.c')] + lib, check=True)

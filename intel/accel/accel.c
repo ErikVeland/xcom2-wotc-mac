@@ -2,9 +2,10 @@
 //
 // Inserted with DYLD_INSERT_LIBRARIES into an isolated copy. It never edits code. It swaps entries in
 // tables of function pointers, and only after the executable's UUID and every original entry match.
-// The X2A variable picks parts: alloc, find, loc, read, text, wait, metal, trace. Any other value only
-// records timings. X2A_FPS holds the frame rate to an even pace and needs the metal part.
+// The X2A variable picks parts: alloc, find, loc, read, text, wait, overlap, metal, menu, trace, shaders,
+// passes, prefetch. Any other value only records timings. X2A_FPS holds the frame rate to an even pace and needs the metal part.
 #include <ctype.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -24,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/sysctl.h>
 #include <sys/ucontext.h>
 #include <time.h>
 #include <unistd.h>
@@ -232,12 +234,112 @@ static int hook_precache(uint8_t *ar, int offset, int count) {
     return precache_orig(ar, offset, want);
 }
 
+// ---- prefetch. The game waits for the disk during much of a load, and it reads mostly the same data every time.
+// Write down what this run read. If X2A_READS names such a list, read it ahead, so macOS already holds it in memory.
+#define READERS 3
+#define AT_ONCE 4  // megabytes
+static bool prefetch;
+static pthread_mutex_t reads_lock = PTHREAD_MUTEX_INITIALIZER;
+static x2a_reads done_reads, wanted;
+static _Atomic uint32_t next_wanted, readers_left;
+static _Atomic uint64_t prefetched;
+static uint32_t most_ahead;
+
+static void remember_read(int fd, uint64_t size) {
+    char path[1024];
+    off_t end = lseek(fd, 0, SEEK_CUR);
+    if (end < (off_t)size || fcntl(fd, F_GETPATH, path) == -1) return;
+    pthread_mutex_lock(&reads_lock);
+    x2a_reads_add(&done_reads, path, (uint64_t)end - size, size);
+    pthread_mutex_unlock(&reads_lock);
+}
+
+static uint32_t megabytes_used(void) {
+    pthread_mutex_lock(&reads_lock);
+    uint32_t n = done_reads.count;
+    pthread_mutex_unlock(&reads_lock);
+    return n;
+}
+
+static void write_reads(void) {
+    static uint32_t written;
+    static int fd = -1;
+    char line[1200];
+    if (fd < 0) {
+        snprintf(line, sizeof line, "%s/reads.txt", dir);
+        if ((fd = open(line, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600)) < 0) return;
+    }
+    pthread_mutex_lock(&reads_lock);
+    while (written < done_reads.count) {
+        uint32_t n = x2a_reads_run(&done_reads, written, UINT32_MAX);
+        x2a_need need = done_reads.needs[written];
+        int length = snprintf(line, sizeof line, "%u %u %s\n", need.block, n, done_reads.files[need.file].path);
+        if (length < (int)sizeof line) write(fd, line, (size_t)length);
+        written += n;
+    }
+    pthread_mutex_unlock(&reads_lock);
+}
+
+static void *read_ahead(void *unused) {
+    (void)unused;
+    char *buffer = malloc(AT_ONCE * (size_t)X2A_BLOCK);
+    int fd = -1;
+    uint32_t open_file = UINT32_MAX;
+    for (uint32_t i; buffer && (i = atomic_fetch_add(&next_wanted, AT_ONCE)) < wanted.count;) {
+        uint32_t end = i + AT_ONCE < wanted.count ? i + AT_ONCE : wanted.count;
+        while (i > megabytes_used() + most_ahead) usleep(100000);
+        while (i < end) {
+            uint32_t n = x2a_reads_run(&wanted, i, end - i);
+            x2a_need need = wanted.needs[i];
+            if (need.file != open_file) {
+                if (fd >= 0) close(fd);
+                fd = open(wanted.files[need.file].path, O_RDONLY | O_CLOEXEC);
+                open_file = need.file;
+            }
+            ssize_t got = fd < 0 ? 0 : pread(fd, buffer, n * (size_t)X2A_BLOCK, (off_t)need.block * X2A_BLOCK);
+            if (got > 0) atomic_fetch_add_explicit(&prefetched, (uint64_t)got, memory_order_relaxed);
+            i += n;
+        }
+    }
+    if (fd >= 0) close(fd);
+    free(buffer);
+    if (atomic_fetch_sub(&readers_left, 1) == 1) note("PREFETCH done, %llu MB", (unsigned long long)atomic_load(&prefetched) >> 20);
+    return NULL;
+}
+
+static void start_prefetch(void) {
+    const char *list = getenv("X2A_READS");
+    FILE *f = list ? fopen(list, "r") : NULL;
+    uint64_t memory = 0;
+    size_t length = sizeof memory;
+    sysctlbyname("hw.memsize", &memory, &length, NULL, 0);
+    prefetch = true;
+    if (f) {
+        char line[1200], path[1100];
+        unsigned block, count;
+        while (fgets(line, sizeof line, f))
+            if (sscanf(line, "%u %u %1099[^\n]", &block, &count, path) == 3) x2a_reads_add(&wanted, path, (uint64_t)block * X2A_BLOCK, (uint64_t)count * X2A_BLOCK);
+        fclose(f);
+    }
+    // Stay at most a third of memory ahead of the game. More would push out what it needs next.
+    most_ahead = (uint32_t)(memory / 3 / X2A_BLOCK);
+    note("prefetch on, %u MB listed, at most %u MB ahead", wanted.count, most_ahead);
+    if (!wanted.count) return;
+    atomic_store(&readers_left, READERS);
+    for (int i = 0; i < READERS; i++) {
+        pthread_t t;
+        if (!pthread_create(&t, NULL, read_ahead, NULL)) pthread_detach(t);
+        else atomic_fetch_sub(&readers_left, 1);
+    }
+}
+
 static size_t import_fread(void *into, size_t size, size_t count, FILE *f) {
     uint64_t start = now(), got = 0;
     size_t n = x2a_fread(into, size, count, f, &got);
     if (got) {
         atomic_fetch_add_explicit(&direct_reads, 1, memory_order_relaxed);
         atomic_fetch_add_explicit(&direct_bytes, got, memory_order_relaxed);
+        if (prefetch) remember_read(fileno(f), got);
     }
     atomic_fetch_add_explicit(&read_ns, now() - start, memory_order_relaxed);
     return n;
@@ -258,6 +360,14 @@ static int import_yield(void) {
     return sched_yield();
 }
 
+// ---------------------------------------------------------------- overlap
+// The engine waits for the graphics chip twice a frame: once after presenting, and once for last frame's visibility
+// tests. So the two take turns instead of working at the same time. Unreal already handles this for several graphics
+// chips drawing alternate frames: told there are two, it skips the first wait and reads visibility from two frames
+// ago. The rest of that mode stays off, because it has a switch of its own. Reading the older tests still stops the
+// game from running further ahead than that.
+#define V_GPU_COUNT 0x32ffb68
+
 // ---------------------------------------------------------------- metal
 // When a shader pipeline fails to build, Feral's renderer ignores the error and draws anyway, which
 // crashes the driver. Skip those draws, and record what failed.
@@ -273,7 +383,7 @@ static const uint32_t draw_code[DRAWS] = {0x18f5920, 0x18f5950, 0x18f5980, 0x18f
                                           0x18f5a80, 0x18f5ab0, 0x18f5bc0, 0x18f5c00, 0x18f5c40, 0x18f5c80};
 static call_fn draw_orig[DRAWS], set_pipeline_orig, begin_orig;
 static struct { _Atomic(void *) encoder; _Atomic bool ready; } encoders[256];
-static _Atomic uint64_t skipped, pipelines, pipeline_ns, pipelines_failed, libraries, library_ns, libraries_failed;
+static _Atomic uint64_t skipped, draws, pipelines, pipeline_ns, pipelines_failed, libraries, library_ns, libraries_failed;
 
 static _Atomic bool *ready(void *encoder) {
     size_t i = ((uintptr_t)encoder >> 4) * 2654435761u % 256;
@@ -303,6 +413,7 @@ static uint64_t draw(int which, void *e, uint64_t a, uint64_t b, uint64_t c, uin
         atomic_fetch_add_explicit(&skipped, 1, memory_order_relaxed);
         return 0;
     }
+    atomic_fetch_add_explicit(&draws, 1, memory_order_relaxed);
     return draw_orig[which](e, a, b, c, d, f, g, h, i, j, k);
 }
 #define DRAW(n) \
@@ -317,6 +428,8 @@ typedef void *SEL;
 static SEL (*sel)(const char *);
 static void *msg;
 static id (*get_class)(const char *);
+static void *(*pool_push)(void);
+static void (*pool_pop)(void *);
 #define SEND(ret, ...) ((ret (*)(id, SEL, ##__VA_ARGS__))msg)
 
 static const char *text(id object) {
@@ -332,7 +445,7 @@ static const char *function_name(id descriptor, const char *which) {
 
 static void save_text(const char *kind, uint64_t number, const char *body) {
     char path[1200];
-    snprintf(path, sizeof path, "%s/%s-%03llu.txt", dir, kind, (unsigned long long)number);
+    snprintf(path, sizeof path, "%s/%s-%04llu.txt", dir, kind, (unsigned long long)number);
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) return;
     write(fd, body, strlen(body));
@@ -349,6 +462,19 @@ static const char *source_of(const char *function) {
         if (body && strstr(body, function)) return body;
     }
     return NULL;
+}
+
+// The shaders part saves every shader and pipeline description, as reference for the native port. They come
+// from the game, so they stay on the machine that made them. Written by the watch thread, not while drawing.
+static bool save_shaders;
+static _Atomic(id) descriptors[4096];
+
+static void write_shaders(void) {
+    static size_t shader, pipeline;
+    void *pool = pool_push();
+    for (id s; shader < 4096 && (s = atomic_load(&sources[shader])); shader++) save_text("library", shader, text(s));
+    for (id d; pipeline < 4096 && (d = atomic_load(&descriptors[pipeline])); pipeline++) save_text("descriptor", pipeline, text(d));
+    pool_pop(pool);
 }
 
 // Metal rejects a shader that writes floats into a whole-number target. Rebuild it to write the same bits.
@@ -384,7 +510,8 @@ static id new_pipeline(id self, SEL command, id descriptor, id *error) {
     uint64_t start = now();
     id state = SEND(id, id, id *)(self, sel("newRenderPipelineStateWithDescriptor:error:"), descriptor, &local);
     atomic_fetch_add_explicit(&pipeline_ns, now() - start, memory_order_relaxed);
-    atomic_fetch_add_explicit(&pipelines, 1, memory_order_relaxed);
+    uint64_t index = atomic_fetch_add_explicit(&pipelines, 1, memory_order_relaxed);
+    if (save_shaders && index < 4096) atomic_store(&descriptors[index], SEND(id)(descriptor, sel("copy")));
     if (!state) {
         const char *function = function_name(descriptor, "fragmentFunction"), *source = source_of(function);
         id reason = local;
@@ -432,10 +559,120 @@ static _Atomic uint64_t gc_ns, drawable_ns, frame_start;
 static _Atomic bool startup_done;
 static uint64_t gc_start;
 static double frame_seconds;
-static pthread_t render_thread;
+static pthread_t main_thread, render_thread;
 
 static void gc_began(void) { gc_start = now(); }
 static void gc_ended(void) { atomic_fetch_add_explicit(&gc_ns, now() - gc_start, memory_order_relaxed); }
+
+// ---- passes. Every few seconds, time each render pass of one frame on the graphics chip.
+#define S_RENDER_PASS 0x32eb060
+#define PASSES 512
+#define TARGETS 6  // five colors and depth
+#define PASS_SECONDS 3
+enum { IDLE, RECORDING, WAITING };
+static struct { uint64_t draws; struct { uint16_t width, height, format; uint8_t load, store; } target[TARGETS]; } passes[PASSES];
+static _Atomic uint32_t pass_count;
+static _Atomic int pass_state;
+static bool time_passes;
+static uint64_t pass_from, pass_to, pass_cpu, pass_gpu;
+static id pass_samples, pass_device;
+
+static id new_samples(id device) {
+    id sets = SEND(id)(device, sel("counterSets")), stamps = NULL;
+    for (unsigned long i = 0, n = sets ? SEND(unsigned long)(sets, sel("count")) : 0; i < n; i++) {
+        id set = SEND(id, unsigned long)(sets, sel("objectAtIndex:"), i);
+        if (!strcmp(text(SEND(id)(set, sel("name"))), "timestamp")) stamps = set;
+    }
+    // 0 is MTLCounterSamplingPointAtStageBoundary.
+    if (!stamps || !SEND(bool, unsigned long)(device, sel("supportsCounterSampling:"), 0)) return NULL;
+    id wanted = SEND(id)(SEND(id)(get_class("MTLCounterSampleBufferDescriptor"), sel("alloc")), sel("init")), error = NULL;
+    SEND(void, id)(wanted, sel("setCounterSet:"), stamps);
+    SEND(void, unsigned long)(wanted, sel("setStorageMode:"), 0);
+    SEND(void, unsigned long)(wanted, sel("setSampleCount:"), PASSES * 4);
+    id samples = SEND(id, id, id *)(device, sel("newCounterSampleBufferWithDescriptor:error:"), wanted, &error);
+    SEND(void)(wanted, sel("release"));
+    if (!samples) note("SKIP passes: %.300s", text(error));
+    return samples;
+}
+
+// Called at each frame boundary, on the thread that draws.
+static void next_pass_frame(id layer) {
+    int state = atomic_load(&pass_state);
+    if (state == RECORDING) {
+        pass_to = now();
+        atomic_store(&pass_state, WAITING);
+    } else if (state == IDLE && now() - pass_to > PASS_SECONDS * 1000000000ull) {
+        pass_device = SEND(id)(layer, sel("device"));
+        if (!pass_device || !(pass_samples = new_samples(pass_device))) {
+            time_passes = false;
+            return;
+        }
+        uint64_t cpu;
+        SEND(void, uint64_t *, uint64_t *)(pass_device, sel("sampleTimestamps:gpuTimestamp:"), &cpu, &pass_gpu);
+        pass_cpu = pass_from = now();
+        atomic_store(&pass_count, 0);
+        atomic_store(&pass_state, RECORDING);
+    }
+}
+
+static id render_pass(id self, SEL command, id descriptor) {
+    (void)command;
+    SEL original = sel("renderCommandEncoderWithDescriptor:");
+    uint32_t n = atomic_load(&pass_state) == RECORDING ? atomic_fetch_add(&pass_count, 1) : PASSES;
+    if (n >= PASSES) return SEND(id, id)(self, original, descriptor);
+    passes[n].draws = atomic_load(&draws);
+    id colors = SEND(id)(descriptor, sel("colorAttachments"));
+    for (unsigned long i = 0; i < TARGETS; i++) {
+        id target = i < TARGETS - 1 ? SEND(id, unsigned long)(colors, sel("objectAtIndexedSubscript:"), i) : SEND(id)(descriptor, sel("depthAttachment"));
+        id texture = target ? SEND(id)(target, sel("texture")) : NULL;
+        memset(&passes[n].target[i], 0, sizeof passes[n].target[i]);
+        if (!texture) continue;
+        passes[n].target[i].width = (uint16_t)SEND(unsigned long)(texture, sel("width"));
+        passes[n].target[i].height = (uint16_t)SEND(unsigned long)(texture, sel("height"));
+        passes[n].target[i].format = (uint16_t)SEND(unsigned long)(texture, sel("pixelFormat"));
+        passes[n].target[i].load = (uint8_t)SEND(unsigned long)(target, sel("loadAction"));
+        passes[n].target[i].store = (uint8_t)SEND(unsigned long)(target, sel("storeAction"));
+    }
+    static const char *const point[4] = {"setStartOfVertexSampleIndex:", "setEndOfVertexSampleIndex:", "setStartOfFragmentSampleIndex:", "setEndOfFragmentSampleIndex:"};
+    id sample = SEND(id, unsigned long)(SEND(id)(descriptor, sel("sampleBufferAttachments")), sel("objectAtIndexedSubscript:"), 0);
+    SEND(void, id)(sample, sel("setSampleBuffer:"), pass_samples);
+    for (unsigned long i = 0; i < 4; i++) SEND(void, unsigned long)(sample, sel(point[i]), n * 4 + i);
+    id encoder = SEND(id, id)(self, original, descriptor);
+    SEND(void, id)(sample, sel("setSampleBuffer:"), NULL);  // the game may use this descriptor again
+    return encoder;
+}
+
+// Runs on the watch thread, a second after the frame, when the graphics chip has certainly finished it.
+static void write_passes(void) {
+    if (atomic_load(&pass_state) != WAITING || now() - pass_to < 1000000000ull) return;
+    void *pool = pool_push();
+    uint32_t count = atomic_load(&pass_count);
+    if (count > PASSES) count = PASSES;
+    uint64_t cpu, gpu;
+    SEND(void, uint64_t *, uint64_t *)(pass_device, sel("sampleTimestamps:gpuTimestamp:"), &cpu, &gpu);
+    double tick = gpu > pass_gpu ? (double)(now() - pass_cpu) / (double)(gpu - pass_gpu) / 1e6 : 0;  // milliseconds
+    // An NSRange travels in two registers, like two separate numbers.
+    id data = count ? SEND(id, unsigned long, unsigned long)(pass_samples, sel("resolveCounterRange:"), 0, count * 4) : NULL;
+    const uint64_t *t = data && SEND(unsigned long)(data, sel("length")) >= count * 32 ? SEND(const uint64_t *)(data, sel("bytes")) : NULL;
+    note("PASSES %u in a frame of %.1f ms, from %.3f", count, (double)(pass_to - pass_from) / 1e6, (double)(pass_from - t0) / 1e9);
+    for (uint32_t n = 0; t && n < count; n++) {
+        const uint64_t *at = t + n * 4;
+        char line[400];
+        int used = 0;
+        for (int i = 0; i < TARGETS; i++)
+            if (passes[n].target[i].width)
+                used += snprintf(line + used, sizeof line - (size_t)used, " %s%dx%d/%d/%d/%d", i == TARGETS - 1 ? "depth=" : "", passes[n].target[i].width,
+                                 passes[n].target[i].height, passes[n].target[i].format, passes[n].target[i].load, passes[n].target[i].store);
+        line[used] = 0;
+        uint64_t next = n + 1 < count ? passes[n + 1].draws : 0;
+        note("PASS %u start=%.3f vertex=%.3f fragment=%.3f draws=%lld%s", n, (double)(int64_t)(at[0] - t[0]) * tick, (double)(int64_t)(at[1] - at[0]) * tick,
+             (double)(int64_t)(at[3] - at[2]) * tick, next ? (long long)(next - passes[n].draws) : -1ll, line);
+    }
+    SEND(void)(pass_samples, sel("release"));
+    pass_samples = NULL;
+    atomic_store(&pass_state, IDLE);
+    pool_pop(pool);
+}
 
 static id next_drawable(id self, SEL command) {
     (void)command;
@@ -448,6 +685,7 @@ static id next_drawable(id self, SEL command) {
         note("SLOW FRAME total=%.0f pipelines=%.0f shaders=%.0f gc=%.0f read=%.0f drawable=%.0f", (double)(start - last) / 1e6, ms[0], ms[1], ms[2], ms[3], ms[4]);
     render_thread = pthread_self();
     atomic_store(&frame_start, start);
+    if (time_passes) next_pass_frame(self);
     id drawable = SEND(id)(self, sel("nextDrawable"));
     atomic_fetch_add_explicit(&drawable_ns, now() - start, memory_order_relaxed);
     return drawable;
@@ -460,12 +698,14 @@ static void present(id self, SEL command, id drawable) {
     else SEND(void, id)(self, sel("presentDrawable:"), drawable);
 }
 
-static bool start_metal(void) {
+static bool start_metal(bool with_passes) {
     sel = (SEL (*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
     msg = dlsym(RTLD_DEFAULT, "objc_msgSend");
     get_class = (id (*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
     bool (*add)(id, SEL, void *, const char *) = (bool (*)(id, SEL, void *, const char *))dlsym(RTLD_DEFAULT, "class_addMethod");
-    if (!sel || !msg || !get_class || !add) return false;
+    pool_push = (void *(*)(void))dlsym(RTLD_DEFAULT, "objc_autoreleasePoolPush");
+    pool_pop = (void (*)(void *))dlsym(RTLD_DEFAULT, "objc_autoreleasePoolPop");
+    if (!sel || !msg || !get_class || !add || !pool_push || !pool_pop) return false;
     id root = get_class("NSObject");
     SEL *pipeline = AT(SEL *, S_PIPELINE), *library = AT(SEL *, S_LIBRARY), *drawable = AT(SEL *, S_DRAWABLE), *shown = AT(SEL *, S_PRESENT);
     SEL mine_pipeline = sel("x2a_newRenderPipelineStateWithDescriptor:error:"), mine_library = sel("x2a_newLibraryWithSource:options:error:");
@@ -492,17 +732,36 @@ static bool start_metal(void) {
     *library = mine_library;
     *drawable = mine_drawable;
     *shown = mine_present;
+    if (with_passes) {
+        SEL *pass = AT(SEL *, S_RENDER_PASS), mine = sel("x2a_renderCommandEncoderWithDescriptor:");
+        time_passes = *pass == sel("renderCommandEncoderWithDescriptor:") && add(root, mine, (void *)render_pass, "@@:@");
+        if (time_passes) *pass = mine;
+        note(time_passes ? "passes on" : "SKIP passes");
+    }
     const char *fps = getenv("X2A_FPS");
     if (fps && atof(fps) > 0) frame_seconds = 1 / atof(fps) - .001;  // just under, so rounding never adds a refresh
     return true;
 }
 
+// ---------------------------------------------------------------- menu
+// A key press can make macOS fill the application's Services menu. That asks another program for the user's shortcuts,
+// and the game stands still until it answers: three seconds in one run. Give macOS an empty menu that is not on screen.
+static void drop_services(void *unused) {
+    (void)unused;
+    id app = SEND(id)(get_class("NSApplication"), sel("sharedApplication")), old = SEND(id)(app, sel("servicesMenu"));
+    if (!old) return;
+    SEND(void, id)(app, sel("setServicesMenu:"), SEND(id)(SEND(id)(get_class("NSMenu"), sel("alloc")), sel("init")));
+    SEND(void, id)(old, sel("setDelegate:"), NULL);
+    note("menu on");
+}
+static bool quiet_menu;
+
 // ---------------------------------------------------------------- trace
-// Ask the game and render threads where they are, four times a second and all through a slow frame. Each walks its own
+// Ask the game, render and main threads where they are, four times a second and all through a slow frame. Each walks its own
 // stack in a signal handler, reading only the part of the stack in use.
 #define DEPTH 24
-#define STACKS 8192
-static struct { _Atomic uint32_t ready; bool render, late; uint64_t at; int depth; uintptr_t pc[DEPTH]; } stacks[STACKS];
+#define STACKS 16384
+static struct { _Atomic uint32_t ready; char thread; bool late; uint64_t at; int depth; uintptr_t pc[DEPTH]; } stacks[STACKS];
 static _Atomic uint32_t stacks_taken;
 static _Atomic bool late;
 
@@ -522,7 +781,7 @@ static void on_trace(int number, siginfo_t *info, void *context) {
             if (next <= frame) break;
             frame = next;
         }
-        stacks[n].render = pthread_equal(pthread_self(), render_thread);
+        stacks[n].thread = pthread_main_np() ? 'm' : pthread_equal(pthread_self(), render_thread) ? 'r' : 'g';
         stacks[n].late = late;
         stacks[n].at = now();
         stacks[n].depth = depth;
@@ -559,7 +818,7 @@ static void write_stacks(void) {
             if ((uintptr_t)where.dli_fbase == base) n += snprintf(line + n, sizeof line - (size_t)n, " %#lx", (unsigned long)(pc - base));
             else n += snprintf(line + n, sizeof line - (size_t)n, " %.60s", where.dli_sname ? where.dli_sname : "?");
         }
-        note("STACK %s %s at %.3f:%s", stacks[written].late ? "slow" : "usual", stacks[written].render ? "render" : "game", (double)(stacks[written].at - t0) / 1e9, line);
+        note("STACK %s %s at %.3f:%s", stacks[written].late ? "slow" : "usual", stacks[written].thread == 'm' ? "main" : stacks[written].thread == 'r' ? "render" : "game", (double)(stacks[written].at - t0) / 1e9, line);
     }
 }
 
@@ -577,6 +836,7 @@ static void trace_threads(bool regular) {
     late = start && now() - start >= SLOW_MS * 1000000ull;
     if (!game || !start || !(late || regular) || atomic_load(&stacks_taken) >= STACKS) return;
     pthread_kill(game, SIGPROF);
+    pthread_kill(main_thread, SIGPROF);
     if (!pthread_equal(game, render_thread)) pthread_kill(render_thread, SIGPROF);
 }
 
@@ -688,15 +948,22 @@ static void *watch(void *trace) {
         usleep(20000);
         if (!started && *running) {
             started = true;
-            // The engine calls each entry in two lists of callbacks around a collection. Take the last of each if free.
-            void **before = AT(void **, 0x364cf58), **after = AT(void **, 0x364cfa8);
-            if (!*before && !*after) *after = (void *)gc_ended, *before = (void *)gc_began;
-            else note("SKIP gc timing: callbacks in use");
+            // The engine calls every entry in two lists of ten callbacks around a collection. Use a free one in each.
+            void **before = AT(void **, 0x364cf10), **after = AT(void **, 0x364cf60);
+            int i = 9, k = 9;
+            while (i >= 0 && before[i]) i--;
+            while (k >= 0 && after[k]) k--;
+            if (i >= 0 && k >= 0) after[k] = (void *)gc_ended, before[i] = (void *)gc_began;
+            else note("SKIP gc timing: no free callback");
             atomic_store(&startup_done, true);
+            if (quiet_menu) dispatch_async_f(dispatch_get_main_queue(), NULL, drop_services);
             note("ENGINE READY (startup finished, first menu frame next)");
             counters();
         }
         if (started && trace) trace_threads(tick % 12 == 0), write_stacks();
+        if (save_shaders && tick % 50 == 0) write_shaders();
+        if (time_passes) write_passes();
+        if (prefetch && tick % 250 == 0) write_reads();
         if (tick % 250 == 0) counters(), thread_load();
     }
     return NULL;
@@ -708,6 +975,7 @@ __attribute__((constructor)) static void start(void) {
     if (!h) return;
     t0 = now();
     base = (uintptr_t)h;
+    main_thread = pthread_self();  // constructors run on it
     if (folder) {
         char path[1100];
         snprintf(dir, sizeof dir, "%s", folder);
@@ -736,7 +1004,10 @@ __attribute__((constructor)) static void start(void) {
     }
     if (strstr(parts, "read")) {
         precache_orig = AT(precache_fn, 0x11eb4d0);
-        if (swap(V_PRECACHE, 0x11eb4d0, (void *)hook_precache) && rebind(h, "_fread", (void *)import_fread)) note("read on");
+        if (swap(V_PRECACHE, 0x11eb4d0, (void *)hook_precache) && rebind(h, "_fread", (void *)import_fread)) {
+            note("read on");
+            if (strstr(parts, "prefetch")) start_prefetch();
+        }
     }
     if (strstr(parts, "text")) note(rebind(h, "___tolower", (void *)import_tolower) ? "text on" : "SKIP text");
     if (strstr(parts, "wait")) {
@@ -747,7 +1018,19 @@ __attribute__((constructor)) static void start(void) {
         if (ok) pause_ticks = 25000ull * unit.denom / unit.numer;
         note(ok && rebind(h, "_sched_yield", (void *)import_yield) ? "wait on" : "SKIP wait");
     }
-    if (strstr(parts, "metal")) note(start_metal() ? "metal on" : "SKIP metal");
+    if (strstr(parts, "overlap")) {
+        // Only at startup: visibility histories take their length from this when they are created.
+        int *count = AT(int *, V_GPU_COUNT);
+        bool ok = *count == 1;
+        if (ok) *count = 2;
+        note(ok ? "overlap on" : "SKIP overlap");
+    }
+    if (strstr(parts, "metal")) {
+        bool on = start_metal(strstr(parts, "passes"));
+        save_shaders = on && strstr(parts, "shaders");
+        quiet_menu = on && strstr(parts, "menu");
+        note(on ? "metal on" : "SKIP metal");
+    }
     pthread_t t;
     if (!pthread_create(&t, NULL, watch, strstr(parts, "trace") ? &t0 : NULL)) pthread_detach(t);
 }

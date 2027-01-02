@@ -152,7 +152,82 @@ What is known about the hitches:
 
 - **During shots:** from 261 seconds on, frames over 100 ms added up to 2.9 seconds. Building new shaders and pipelines took 1.7 seconds in the same stretch, so it could explain up to about 60%.
 - **Earlier hitches:** building pipelines took almost no time around them, and little was read from disk. Their cause is unknown.
-- **Garbage collection:** the settings ask for it every 15 seconds. No regular hitch at that interval shows up, so it is not the main cause.
+- **Garbage collection:** the settings ask for it every 15 seconds. No regular hitch at that interval was found in this run. The eighth run, which timed it directly, found one.
 - **Remembering pipelines between runs:** of the pipelines first used in the mission, 291 of 370 were already known from run 05, and took 0.07 seconds in total. The other 79 took 1.1 seconds. Saving the list would not help much. Building first-time pipelines ahead of time would.
 
 `4 - Record a Mission` now logs every frame over 60 ms with the time spent building pipelines, compiling shaders, collecting garbage, reading files and waiting for the display. It also records where the game and render threads were during the frame. `6 - Even Pacing` holds each frame on screen for the same time, at 30 fps. Neither has run in the game yet.
+
+### Seventh run: the game and the graphics chip take turns
+
+`record-01` played the Turn 2 mission to its end, then the Avenger and the world map, for 621 seconds. It exited normally. The Mac was busy: Codex, `clang` and other apps used several cores at times, so its frame rates (menu 49, mission 24) are lower than in run 06 and should not be compared with it.
+
+**Main finding.** At the end of every frame the engine waits for the graphics chip to finish (`0xc9e350` to `0xc9e37a`). It spins on the clock while it waits, which is why the render thread looks fully busy.
+
+| Render thread in the mission, 858 regular samples | Share |
+| --- | ---: |
+| Waiting for the graphics chip | 62% |
+| Preparing frames | 37% |
+| Other | 1% |
+
+The game thread used only about a quarter of a core. So neither processor work nor graphics work alone sets the pace: the engine does one, then the other. Doing both at once should bring a frame down to roughly the longer of the two. The median graphics time was 18.8 ms, against a median frame of 33.3 ms.
+
+The new `overlap` part answers that one wait at once. Metal still limits how far the game can run ahead, because the layer has three images to draw into. The cost is up to about two frames of extra delay between input and picture. The eighth run below shows what happened.
+
+**What fills the slow frames.** Mission frames over 60 ms, 791 of them, 71.5 seconds in total:
+
+| Render thread during slow frames, 1,591 samples | Share |
+| --- | ---: |
+| Preparing frames | 36% |
+| Waiting for the game thread | 28% |
+| Building shaders or pipelines | 21% |
+| Waiting for the graphics chip | 16% |
+
+- **Freezes of 0.6 to 1 second in play:** at least four had one cause. Each frame, the game thread asks the main macOS thread where the window is (`0xfd70b0`), and waits when that thread is busy. The recorder now watches the main thread too, to find out why.
+- **Garbage collection:** 11% of the samples where the game thread was awake in a slow frame. The timer for it did not start, because the engine already uses the callback the add-on wanted. It now looks for a free one.
+- **Repaired shader:** the light propagation fill now builds, and no draw was skipped.
+- **Loading:** 35.9 seconds for the save and 35.4 for the return to the Avenger, on a busy Mac. The `text` and `wait` parts ran without trouble but show no gain here.
+
+### Eighth run: the wait moved, and garbage collection does cause a regular hitch
+
+`record-02` (249 seconds, exit 0) was the first run of the `overlap` part. Erik saw about 25 fps whatever they did. The recording gives three reasons.
+
+**1. The wait moved.** The end-of-frame wait is gone, but the render thread now waits just as long at the start of the next frame, for last frame's visibility tests (`0x108f4cf`, through `0xc89bb0`).
+
+| Render thread, last 90 seconds, regular samples | Share |
+| --- | ---: |
+| Waiting for visibility tests | 73% |
+| Waiting at the end of the frame | 0% |
+
+So the first version of this fix gained nothing. Unreal has its own answer, made for two graphics chips drawing alternate frames. When `GNumActiveGPUs` (`0x32ffb68`) is above one, it skips the end-of-frame wait and keeps three frames of visibility tests, reading the oldest. Splitting textures between chips has a separate switch (`0x356c75c`), which stays off. The `overlap` part now sets that count to two at startup and no longer intercepts any call. Objects can become visible up to one frame later than before. This version has not run in the game yet.
+
+**2. The graphics chip has more work than in earlier idle scenes.** Its time per frame was steady at about 15 ms for the first 30 seconds in the mission, then rose to about 27 ms and mostly stayed there. The game draws at 3440 x 1440. At 27 ms, about 37 fps is the most any fix to the waiting can give. What causes the jump is unknown.
+
+**3. Garbage collection stops play every 15 seconds.** The repaired timer shows 120 to 204 ms at 134, 149, 164, 184, 200 and 216 seconds. The analysis of `fast-metal-06` above said that no regular hitch showed up, which was wrong. New test copies, except the control, now collect every 120 seconds (`TimeBetweenPurgingPendingKillObjects`). The cost is that unused objects stay in memory longer.
+
+One 217 ms frame spent 183 ms compiling shaders.
+
+### Built after the eighth run, not yet run in the game
+
+- **`menu` part:** in `record-02` the main macOS thread stood still for 3 seconds, as Erik quit the game. A key press made macOS fill the Services menu, and macOS asked the Shortcuts app for its list and waited for the answer. The add-on now gives macOS an empty menu that is not on screen. This may also explain the freezes of 0.6 to 1 second in `record-01`, where the game thread waited for the main thread. That run did not record the main thread, so it is not confirmed.
+- **`passes` part:** every 3 seconds, it times each render pass of one frame on the graphics chip, and logs its size, formats, and what it loads and stores. This should show what takes graphics time from 15 to 27 ms. No new shaders were built when that jump happened, so the cause is more of the same work, not a new effect.
+- **`7 - Lighter 3D Image`:** draws the 3D scene at 75% of the width and height, which is 56% of the pixels, and enlarges it. It changes the picture, so it is a separate choice and not a fix. It also shows how much of the graphics time depends on resolution.
+
+- **`prefetch` part:** in `record-02` the game read 15.9 GB from the external drive, and those reads took 46 seconds in total. While the save loaded, the game thread spent about 40% of its time waiting for the file thread. The add-on now lists which megabytes of the shared game and mod files each run reads, in the order needed. The launcher keeps that list for the next run, where three background threads read the same data ahead, so macOS can already have it in memory. They stay at most a third of the Mac's memory ahead of what the game has used, and the first run only makes the list. In `shaders-01`, starting the game and building the shaders read 7.2 GB, 6.5 GB of it distinct. The saving is unknown until two runs are compared. It may be small: reads took 28 seconds in one earlier run and 15 in another, with much the same loading time. The installed game's files are only read.
+
+A first lead on graphics cost: 226 of the 472 pipelines in that run write five RGBA16Float targets at once. That is 40 bytes per pixel, or about 198 MB for each full-screen load or store at 3440 x 1440. If the frame is split into many passes, this copying could be a large share of the time.
+
+New shaders still stop play the first time they appear. In `record-01`, slow mission frames spent 5.8 seconds compiling shader source and 4.7 seconds building pipelines, out of 71.5. Building them in the background would need changes deep in Feral's renderer, and skipped objects could stay missing.
+
+### Feral's own shader list is ignored on Apple graphics chips
+
+The game keeps a list of shaders to build early, in `F3DWarmer.db`. It comes with 6,061 shaders, and grows as the game is played.
+
+- **Why it is ignored:** each entry says which systems it is for, in five fields. The game asks for `filter2 & value`, or for `filter2 == 0` when its own value is zero (`0x189f9a0`). On this Mac the value is zero. The entries that came with the game have -1, meaning any system, so they never match.
+- **What that costs:** in `record-02`, 1,098 shaders in the list matched and were built at the menu. Another 305 were first built after that. The list already held 263 of them, or 86%, with their code.
+- **What it is not:** `LazyShaderCreation` looks like a setting for this, but the game stores its value and never reads it.
+
+`8 - Prepare Shaders` corrects those fields in its own copy, so that the game should build all 6,210 different shaders at the menu. macOS normally remembers the results for later copies: 1,524 shaders took 0.38 seconds in `record-02`, after 19.5 seconds for 1,955 in `record-01`. The other launchers keep the short list, because building the long one at every start would slow the menu.
+
+Three limits. This covers shader source, not pipelines, so it could remove up to about half of the first-time stutter. Shaders added by mods that have never been used are not in the list. And macOS forgot its results once, between `fast-metal-06` and `record-01`, for an unknown reason, so this may need repeating. It has not run yet.
+
+The five-minute start of `fast-metal-02` fits the same picture: 1,219 shaders took 63 seconds of compiling, on a busy Mac with nothing remembered.

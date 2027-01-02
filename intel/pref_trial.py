@@ -38,7 +38,10 @@ ACCEL = ROOT / 'accel'
 PLAY = ROOT / 'Play'  # the one copy that is reused, so progress in it is kept
 PLAY_ACCEL = ROOT / 'accel-play'  # a build that has finished missions without a crash
 PLAY_PARTS = ('alloc', 'find', 'loc', 'read', 'metal')
-ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'text', 'wait', 'metal', 'trace', 'watch')  # watch only records timings
+ACCEL_PARTS = ('alloc', 'find', 'loc', 'read', 'text', 'wait', 'overlap', 'metal', 'menu', 'trace', 'shaders', 'passes', 'prefetch', 'watch')  # watch only records timings
+# Garbage collection stops play for 110 to 200 ms each time. Every 15 seconds is the stock setting.
+GC_STOCK, GC_LONGER = b'TimeBetweenPurgingPendingKillObjects=15\r\n', b'TimeBetweenPurgingPendingKillObjects=120\r\n'
+READS = ROOT / 'reads.txt'  # what earlier runs read from disk, for the prefetch part
 PARTS = ('Home', 'XCOM 2 WotC.app', 'XCOM2Data')
 MARKERS = {
     'saves_checked_s': re.compile(r'\[(\d+\.\d+)\].*OnlineEventMgr waited'),
@@ -49,6 +52,8 @@ MARKERS = {
 BACKGROUND = {'photolibraryd', 'photoanalysisd', 'cloudphotod', 'mediaanalysisd', 'mediaanalysisd-access', 'mdworker_shared',
               'suggestd', 'knowledgeconstructiond', 'triald'}
 IGNORED = {'WindowServer', 'ps'}
+MACOS = ('/System/', '/usr/libexec/', '/usr/sbin/')  # parts of macOS, which nobody should be asked to quit
+SETTLE = 60  # seconds to let them finish
 BUSY = 40  # percent of one core
 
 
@@ -79,16 +84,66 @@ def quiet_the_mac():
             print(f'Ending {name} ({cpu:.0f}% CPU)', flush=True)
             subprocess.run(['/bin/kill', str(pid)], check=False)
         time.sleep(5)
-    while left := busy_now():
+    deadline = time.monotonic() + SETTLE
+    while left := [(cpu, pid, describe(pid)) for pid, cpu, _ in busy_now()]:
+        if all(text.startswith(MACOS) for _, _, text in left):
+            if time.monotonic() > deadline:
+                print('Parts of macOS are still busy. Starting anyway.')
+                break
+            print('Waiting for macOS to finish: ' + ', '.join(sorted({Path(text.split()[0]).name for _, _, text in left if text})), flush=True)
+            time.sleep(10)
+            continue
         print('Still busy:')
-        for pid, cpu, _ in left:
-            print(f'  {cpu:.0f}% pid {pid}: {describe(pid)}')
+        for cpu, pid, text in left:
+            print(f'  {cpu:.0f}% pid {pid}: {text}')
         answer = input('Quit these, then press Return to check again. Type RUN to test anyway, or STOP: ').strip().upper()
         if answer == 'STOP':
             raise SystemExit('Stopped. The game was not started.')
         if answer == 'RUN':
             break
-    return left
+    return busy_now()
+
+
+def list_every_shader(database):
+    """Make the game build every shader in its list at the menu, not only those already used on this kind of Mac.
+
+    Each entry says which systems it is for. Apple's graphics chips match nothing in the list that came with the game.
+    """
+    con = sqlite3.connect(database)
+    try:
+        with con:
+            return con.execute("UPDATE objects SET filter0=-1, filter1=-1, filter2=0, filter3=0, filter4=0 WHERE class LIKE 'd3d.%'").rowcount
+    finally:
+        con.close()
+
+
+def shaders_built(log):
+    """The count in each regular line of the add-on's log since the engine started."""
+    return [int(n) for n in re.findall(r'metal pipelines=.*? shaders=(\d+)', log.partition('ENGINE READY')[2])]
+
+
+def announce_shaders(proc, log):
+    """Say when no shader has been built for about half a minute."""
+    while proc.poll() is None:
+        time.sleep(5)
+        counts = shaders_built(log.read_text(errors='replace')) if log.is_file() else []
+        if len(counts) > 12 and counts[-1] == counts[-6]:
+            print(f'\nDone: {counts[-1]} shaders built. Quit the game now.', flush=True)
+            subprocess.run(['/usr/bin/say', 'The shaders are ready. You can quit the game.'], check=False)
+            return
+
+
+def merge_reads(new, old):
+    """One list of what to read ahead: this run's in the order it was needed, then anything only earlier runs needed."""
+    return '\n'.join(dict.fromkeys(new.splitlines() + old.splitlines())) + '\n'
+
+
+def keep_reads(dest):
+    path = dest / 'Accel/reads.txt'
+    if path.is_file() and path.stat().st_size:
+        # Files inside this copy have another path in the next one, so only the shared game and mod files are listed.
+        shared = ''.join(line for line in path.read_text().splitlines(True) if str(dest) not in line)
+        READS.write_text(merge_reads(shared, READS.read_text() if READS.is_file() else ''))
 
 
 def observe(proc, seen):
@@ -221,7 +276,20 @@ def save_crash_report(dest, since):
     return False
 
 
-def stage(variant, name):
+def edit_ini(ini, scale=100):
+    """Collect garbage less often. Below 100, also draw the 3D scene at that percentage of the width and height."""
+    edits = [(GC_STOCK, GC_LONGER)]
+    if scale != 100:
+        edits += [(b'\r\nScreenPercentage=100.000000\r\n', b'\r\nScreenPercentage=%d.000000\r\n' % scale),
+                  (b'\r\nUpscaleScreenPercentage=False\r\n', b'\r\nUpscaleScreenPercentage=True\r\n')]
+    for old, new in edits:
+        if ini.count(old) != 1:
+            raise SystemExit(f'A setting is not where it was: {old.decode().strip()}')
+        ini = ini.replace(old, new)
+    return ini
+
+
+def stage(variant, name, scale=100):
     disk_floor()
     for path, want in ((EXE, EXPECTED), (INI, INI_HASH), (PREF, PREF_SHA), (MODS, MODHASH), (SAVE, SAVE_HASH)):
         if sha(SRC / path) != want:
@@ -237,9 +305,14 @@ def stage(variant, name):
     data, edits = transform((dest / PREF).read_bytes(), variant)
     (dest / PREF).write_bytes(data)
     want = without_finder(verified)
-    want[str(PREF)] = {**want[str(PREF)], 'sha256': sha(dest / PREF)}
+    changed = [PREF]
+    if variant != 'control':
+        (dest / INI).write_bytes(edit_ini((dest / INI).read_bytes(), scale))
+        changed.append(INI)
+    for path in changed:
+        want[str(path)] = {**want[str(path)], 'sha256': sha(dest / path)}
     if without_finder(inventory(dest)) != want:
-        raise SystemExit('Clone differs by more than the intended preference.')
+        raise SystemExit('Clone differs by more than the intended settings.')
 
     canary = TRIAL / 'IsolationCanary'
     if not canary.exists():
@@ -248,7 +321,7 @@ def stage(variant, name):
     sandbox = dest / 'sandbox.sb'
     sandbox.write_text((OLD / 'StringScanControl.sb').read_text()
                        + '\n(deny file-write*\n' + ''.join(f'  (subpath "{p}")\n' for p in denied) + ')\n')
-    (dest / 'staged.json').write_text(json.dumps({'variant': variant, 'edits': edits, 'executable_sha256': EXPECTED}, indent=2))
+    (dest / 'staged.json').write_text(json.dumps({'variant': variant, 'edits': edits, 'scale': scale, 'executable_sha256': EXPECTED}, indent=2))
     return dest
 
 
@@ -291,7 +364,7 @@ def prepare(dest, hud, accel, fps, source=ACCEL):
         subprocess.run(box + [str(folder / 'accel-test')], env=env, check=True, timeout=300)
         # env is needed because macOS strips DYLD_ variables when it starts sandbox-exec itself.
         command = ['/usr/bin/env', f'DYLD_INSERT_LIBRARIES={folder / "accel.dylib"}', f'X2A={",".join(accel)}',
-                   f'X2A_DIR={folder}', f'X2A_FPS={fps}'] + command
+                   f'X2A_DIR={folder}', f'X2A_READS={READS}', f'X2A_FPS={fps}'] + command
     return env, box + command
 
 
@@ -318,7 +391,7 @@ def play():
     print(f'The game closed with status {status}. Your saves from before this session are in {backup}')
 
 
-def launch(dest, variant, hud, preflight, accel=(), fps=0):
+def launch(dest, variant, hud, preflight, accel=(), fps=0, announce=False):
     # Imported here because the module reads macOS-only receipts at import time.
     from run_trial import ORIGINAL, ORIGINAL_SAVE, R
     originals = lambda: sha(ORIGINAL) == R['source_game_sha256'] and sha(ORIGINAL_SAVE) == SAVE_HASH
@@ -338,6 +411,8 @@ def launch(dest, variant, hud, preflight, accel=(), fps=0):
         (dest / 'running.json').write_text(json.dumps({'pid': proc.pid}))
         busy_during = {}
         threading.Thread(target=observe, args=(proc, busy_during), daemon=True).start()
+        if announce:
+            threading.Thread(target=announce_shaders, args=(proc, dest / 'Accel/accel.log'), daemon=True).start()
         status = proc.wait()
     prefs = (dest / PREF).read_bytes()
     accel_log = accelerator_log(dest, wall) if accel else {}
@@ -351,6 +426,7 @@ def launch(dest, variant, hud, preflight, accel=(), fps=0):
         'originals_unchanged': originals(), 'save_unchanged': sha(dest / SAVE) == SAVE_HASH,
     }
     (dest / 'result.json').write_text(json.dumps(result, indent=2))
+    keep_reads(dest)
     print(json.dumps(result, indent=2))
     if not result['originals_unchanged']:
         raise SystemExit('STOP: the installed game or original save changed.')
@@ -392,6 +468,8 @@ def main():
     p.add_argument('--hud', action='store_true', help="show Apple's Metal performance HUD")
     p.add_argument('--accel', default='', help='comma-separated: ' + ', '.join(ACCEL_PARTS))
     p.add_argument('--fps', type=int, default=0, help='hold Metal frames to this even pace; needs the metal part')
+    p.add_argument('--scale', type=int, choices=range(50, 101), default=100, metavar='50-100', help='3D resolution in percent; not for the control')
+    p.add_argument('--every-shader', action='store_true', help='build every listed shader at the menu; needs Metal and the metal part')
     p.add_argument('--name', help='run folder name, defaults to the variant')
     p.add_argument('--play', action='store_true')
     p.add_argument('--capture', action='store_true')
@@ -407,6 +485,8 @@ def main():
     if not set(accel) <= set(ACCEL_PARTS):
         p.error('unknown accelerator part')
     name = a.name or a.variant or 'play'
+    if a.every_shader and (a.variant != 'metal' or 'metal' not in accel):
+        p.error('--every-shader needs the metal variant and the metal part')
     if not re.fullmatch(r'[a-z][a-z-]*', name):
         p.error('run names use lowercase letters and dashes')
     check_quiescent()
@@ -415,8 +495,10 @@ def main():
         if a.play:
             return play()
         print(f'Preparing a fresh isolated copy for "{name}". Please wait for LAUNCH.', flush=True)
-        dest = stage(a.variant, name)
-        launch(dest, a.variant, a.hud, a.preflight, accel, a.fps)
+        dest = stage(a.variant, name, a.scale)
+        if a.every_shader:
+            print(f'{list_every_shader(dest / WARMER)} shaders listed.', flush=True)
+        launch(dest, a.variant, a.hud, a.preflight, accel, a.fps, a.every_shader)
 
 
 if __name__ == '__main__':
