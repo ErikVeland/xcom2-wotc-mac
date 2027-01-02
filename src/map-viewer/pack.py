@@ -9,6 +9,7 @@ import numpy as np
 import figures
 import tiles
 from recipes import SKIP, recipe
+from rules import rules
 from scene import ACTOR, Library, instances, matrix, material, mesh, texture
 from upk import Decoder
 
@@ -39,46 +40,6 @@ def edge_pieces(config):
         f = dict(re.findall(r'(MapName|strPCPType|strTurnType|iWidth|iLength)="?([^",\s)]+)', row))
         out[f["strPCPType"], f["strTurnType"], int(f["iWidth"]), int(f["iLength"])].append(f["MapName"].lower())
     return out
-
-
-# (character, name on screen, how many, damage setting, clip setting, range table or None for a flat one)
-SQUAD = [("Soldier", "Rookie", 4, "AssaultRifle_Conventional_BaseDamage", "AssaultRifle_Conventional_iClipSize", "MEDIUM_CONVENTIONAL_RANGE")]
-ENEMIES = [("AdvTrooperM1", "Trooper", 2, "AdvTrooperM1_Wpn_BaseDamage", "AssaultRifle_Magnetic_iClipSize", None),
-           ("AdvCaptainM1", "Officer", 1, "AdvCaptainM1_Wpn_BaseDamage", "AssaultRifle_Magnetic_iClipSize", None)]
-DIFFICULTY = 1  # Veteran, which the settings call Normal
-
-
-def rules(config):
-    """Read the units' real numbers from the game's settings."""
-    stats = (config / "defaultgamedata_characterstats.ini").read_text("latin1")
-    weapons = (config / "defaultgamedata_weapondata.ini").read_text("latin1")
-
-    def weapon(name):
-        m = re.search(rf"^[+.]?{name}\s*=\s*(.+)$", weapons, re.M | re.I)
-        if not m:
-            raise ValueError(f"no weapon setting {name}")
-        return m[1]
-
-    def numbers(section):
-        part = re.search(rf"^\[{section} X2CharacterTemplate\](.*?)(?=^\[|\Z)", stats, re.M | re.S | re.I)
-        return {k.lower(): float(v) for k, v in re.findall(r"^CharacterBaseStats\[eStat_(\w+)\]\s*=\s*(-?[\d.]+)", part[1], re.M | re.I)} if part else {}
-
-    def kind(template, label, damage, clip, table):
-        s = numbers(template) | numbers(f"{template}_Diff_{DIFFICULTY}")
-        if not s:
-            raise ValueError(f"no character {template}")
-        d = {k.lower(): int(v) for k, v in re.findall(r"(Damage|Spread|PlusOne|Crit)\s*=\s*(\d+)", weapon(damage))}
-        reach = sorted((int(i), int(v)) for i, v in re.findall(rf"^{table}\[(\d+)\]\s*=\s*(-?\d+)", weapons, re.M)) if table else []
-        if table and not reach:
-            raise ValueError(f"no range table {table}")
-        # PlusOne is the percent chance of one more point. The units here have 0 or 50, and 50 with no spread is an even choice of two.
-        return {"name": label, "health": int(s["hp"]), "aim": int(s["offense"]), "defence": int(s.get("defense", 0)),
-                "mobility": int(s["mobility"]), "damage": [d["damage"] - d["spread"], d["damage"] + d["spread"] + (d["plusone"] >= 50)],
-                "critical": d["crit"], "flank": int(s["flankingcritchance"]), "figure": list(figures.LOOKS).index(template), "clip": int(weapon(clip)), "range": [v for _, v in reach]}
-
-    def group(rows):
-        return [kind(t, f"{label} {i + 1}" if n > 1 else label, *rest) for t, label, n, *rest in rows for i in range(n)]
-    return {"squad": group(SQUAD), "enemies": group(ENEMIES)}
 
 
 def layout(lib, config):

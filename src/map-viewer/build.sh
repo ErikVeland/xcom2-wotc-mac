@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")"
 swift="xcrun swiftc -swift-version 5 -O -target arm64-apple-macos26.0"
 if [ "${1:-}" = test ]; then
-    $swift -parse-as-library Field.swift Battle.swift BattleTests.swift -o battle-tests
+    $swift -parse-as-library Field.swift Battle.swift Mind.swift BattleTests.swift -o battle-tests
     exec ./battle-tests
 fi
-$swift main.swift Field.swift Battle.swift Stage.swift Figures.swift Autoplay.swift Moments.swift -o viewer
+$swift main.swift Field.swift Battle.swift Mind.swift Stage.swift Figures.swift Autoplay.swift Moments.swift -o viewer

@@ -116,13 +116,26 @@ final class Field {
 
     func distance(_ a: Int, _ b: Int) -> Float { length(places[a].position - places[b].position) / Self.tile }
 
-    /// The best cover a place gives against someone elsewhere.
-    func cover(at i: Int, from j: Int) -> Int {
-        var way = places[j].position - places[i].position
-        way.z = 0
-        let far = length(way)
-        if far < 1 { return 0 }
-        return (0..<4).filter { dot(Self.sides[$0], way / far) > 0.5 }.map { places[i].cover[$0] }.max() ?? 0
+    /// The cover a place gives against someone elsewhere: 0 none, 1 half, 2 full. A wall shelters from everyone beyond it.
+    /// `angle` is how far that person stands from the line of the wall, in degrees, so a small one is nearly a flank.
+    func shelter(at i: Int, from j: Int) -> (cover: Int, angle: Float, side: Int) {
+        let way = places[j].position - places[i].position, far = length(Point(way.x, way.y, 0))
+        var best = (cover: 0, angle: Float(0), side: 0)
+        for side in 0..<4 where places[i].cover[side] > 0 {
+            let beyond = dot(Self.sides[side], way)
+            guard beyond > Self.tile / 2 else { continue }
+            let found = (cover: places[i].cover[side], angle: asin(min(beyond / far, 1)) * 180 / .pi, side: side)
+            if (found.cover, found.angle) > (best.cover, best.angle) { best = found }
+        }
+        return best
+    }
+
+    /// Whether a low wall goes on past the next tile towards someone, which leaves no gap to shoot through.
+    func extends(_ i: Int, side: Int, towards j: Int) -> Bool {
+        let way = places[j].position - places[i].position
+        let along = [(side + 1) % 4, (side + 3) % 4].max { dot(Self.sides[$0], way) < dot(Self.sides[$1], way) }!
+        let next = places[i].step[along]
+        return next >= 0 && places[next].cover[side] == 1
     }
 
     /// Someone behind cover can lean out to the side, so those places count for seeing and being seen.
@@ -135,9 +148,10 @@ final class Field {
         return out
     }
 
-    func sees(_ i: Int, _ j: Int, within tiles: Float) -> Bool {
+    /// `running` is for a target on the move, which cannot lean.
+    func sees(_ i: Int, _ j: Int, within tiles: Float, running: Bool = false) -> Bool {
         if distance(i, j) > tiles { return false }
-        let eye = Point(0, 0, Self.eye), chest = Point(0, 0, Self.chest), theirs = leans(j, towards: i)
+        let eye = Point(0, 0, Self.eye), chest = Point(0, 0, Self.chest), theirs = running ? [places[j].position] : leans(j, towards: i)
         return leans(i, towards: j).contains { a in theirs.contains { clear(a + eye, $0 + chest) || clear(a + eye, $0 + eye) } }
     }
 }

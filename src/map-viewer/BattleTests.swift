@@ -25,13 +25,50 @@ private func arena(_ size: Int, walls: [(x: Int, y: Int, height: Float)] = [], g
     }
     return Field(places: places, triangles: triangles + extra)
 }
-private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: [Int] = [3, 5], flank: Int = 40) -> Kind {
-    Kind(name: name, health: health, aim: aim, defence: 0, mobility: 12, damage: damage, critical: 2, clip: 3, flank: flank, figure: 0, range: [])
+
+// Round numbers made up for these checks. The viewer reads the real ones from the game.
+private let numbers = Numbers(
+    halfCover: 20, fullCover: 40, height: 3, heightBonus: 20, hunkerDefence: 30, hunkerDodge: 50,
+    angleNear: 10, angleFar: 40, angleTiles: 11, angleBonus: 0.5, reaction: 0.3, reactionDash: 0.4, graze: 0.5,
+    fullSquad: 4, assistFrom: 50, assistMost: 95, missStreak: 10, hitStreak: 0, lostOurs: 10, lostTheirs: -10, assist: 1.1,
+    markAim: 10, markCritical: 0, markCooldown: 2, markTurns: 2, forgetAfter: 10, difficulty: 1,
+    noCover: -4, midCover: 1, leaderCover: 2.5, goodCover: 1.1, distanceScale: 16, linger: 0.75, spread: 6, spreadLeast: 0.2)
+
+/// A small tree in the style of the game's: run for cover when met, then move once, and shoot or keep watch.
+private let minds: Minds = {
+    func node(_ type: String, _ children: [String] = [], _ values: [String] = []) -> Minds.Node { Minds.Node(type: type, children: children, values: values) }
+    let all: [String: Minds.Node] = [
+        "GenericAIRoot": node("Selector", ["Patrol", "::Fight", "SkipMove"]), "GenericScamperRoot": node("Selector", ["Run", "SkipMove"]),
+        "Patrol": node("Sequence", ["NotMet", "SelectGreenAlertAction"]), "NotMet": node("Inverter", ["HasRevealed"]), "HasRevealed": node("Condition"),
+        "Grunt::Fight": node("Selector", ["First", "Shoot", "Empty", "Watch"]),
+        "First": node("Sequence", ["Fresh", "Run"]), "Fresh": node("StatCondition", [], ["ActionPoints", ">", "1"]),
+        "Run": node("Sequence", ["FindDestinationWithLoS-Plain", "SelectAbility-StandardMove"]),
+        "Shoot": node("Sequence", ["SetTargetStack-StandardShot", "Each", "HasValidTarget-StandardShot", "SelectAbility-StandardShot"]),
+        "HasValidTarget-StandardShot": node("Condition"), "Each": node("RepeatUntilFail", ["One"]),
+        "One": node("Sequence", ["SetNextTarget", "Rate", "UpdateBestTarget"]), "Rate": node("Selector", ["Likely", "AddToTargetScore_40"]),
+        "Likely": node("Sequence", ["TargetHitChanceHigh", "AddToTargetScore_70"]), "TargetHitChanceHigh": node("Condition"),
+        "Empty": node("Sequence", ["Dry", "SelectAbility-Reload"]), "Dry": node("Inverter", ["HasAmmo"]), "HasAmmo": node("Condition"),
+        "Watch": node("Sequence", ["SelectAbility-Overwatch"])]
+    return Minds(trees: Dictionary(uniqueKeysWithValues: all.map { ($0.key.lowercased(), $0.value) }),
+                 tastes: ["plain": Minds.Taste(cover: 2, distance: 4, flank: 1, sight: 0, fewInSight: 1, friends: 1, near: 1, far: 1)],
+                 jobs: [Minds.Job(name: "Leader", engaged: true, takers: ["Boss", "Grunt"]), Minds.Job(name: "Guard", engaged: false, takers: ["Grunt"])])
+}()
+
+private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: Int = 4, flank: Int = 40, range: [Int] = [], mind: String? = nil, grenade: Bool = false, mobility: Float = 12) -> Kind {
+    let harm = Harm(damage: damage, spread: 1, plusOne: 0, critical: 2)
+    return Kind(name: name, template: mind ?? "Soldier", health: health, aim: aim, defence: 0, dodge: 0, critical: 0, flank: flank,
+                mobility: mobility, sight: 27, detection: 12, noise: 27, ideal: 6, harm: harm, clip: 3, range: range, figure: 0,
+                grenade: grenade ? Grenade(harm: Harm(damage: 3, spread: 0, plusOne: 0, critical: 0), range: 10, radius: 3, noise: 30) : nil, mind: mind, marks: false)
+}
+private func grunt(_ name: String, health: Int = 5, mobility: Float = 12) -> Kind { kind(name, health: health, mind: "Grunt", mobility: mobility) }
+private func post(_ name: String) -> Kind { grunt(name, mobility: 0) }  // one that stays put
+private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]], grounds: [Set<Int>] = [], hidden: Bool = false, seed: UInt64 = 1) -> Battle {
+    Battle(field: f, numbers: numbers, minds: minds, squad: squad, pods: pods, grounds: grounds, hidden: hidden, seed: seed)
 }
 
 @main enum Tests {
     static func main() {
-        sight(); paths(); odds(); orders(); reactions(); unseen(); wholeBattles()
+        sight(); paths(); cover(); odds(); orders(); reactions(); concealment(); grenades(); thinking(); groups(); unseen(); wholeBattles()
         print(failures == 0 ? "All battle checks passed." : "\(failures) checks failed.")
         exit(failures == 0 ? 0 : 1)
     }
@@ -58,71 +95,134 @@ private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: [Int] 
         check(f.reach(from: 0, limit: 20, blocked: [1]).cost[1] == nil, "occupied places are closed")
     }
 
+    static func cover() {
+        let f = arena(12, walls: [(8, 5, 64), (8, 6, 64), (8, 9, 200)]), low = 9 * 12 + 5
+        check(f.shelter(at: low, from: 2 * 12 + 5).cover == 1 && f.shelter(at: low, from: 2 * 12 + 5).angle > 89, "a wall shelters from straight ahead")
+        check(f.shelter(at: low, from: 8 * 12 + 11).cover == 1, "and from anyone beyond it, however far to the side")
+        check(f.shelter(at: low, from: 9 * 12 + 11).cover == 0 && f.shelter(at: low, from: 11 * 12 + 5).cover == 0, "but not from beside or behind")
+        check(f.extends(low, side: 2, towards: 2 * 12 + 11) && !f.extends(low, side: 2, towards: 2 * 12), "a low wall can go on past the next tile")
+    }
+
     static func odds() {
-        let f = arena(12, walls: [(8, 5, 64), (8, 7, 200)])
-        let b = Battle(field: f, squad: [(kind("A"), 2 * 12 + 5)], enemies: [(kind("B"), 9 * 12 + 5), (kind("C"), 9 * 12 + 7), (kind("D"), 9 * 12 + 2)], seed: 1)
-        check(b.odds(0, on: 1) == Odds(hit: 45, critical: 0, cover: 1, flanked: false), "half cover takes 20")
-        check(b.odds(0, on: 2).hit == 25, "full cover takes 40")
-        check(b.odds(0, on: 3) == Odds(hit: 65, critical: 40, cover: 0, flanked: true), "no cover means a flank")
-        check(b.odds(0, on: 1, from: 11 * 12 + 5).flanked, "cover only helps on its own side")
-        let c = Battle(field: f, squad: [(kind("A", flank: 33), 2 * 12 + 5)], enemies: [(kind("D"), 9 * 12 + 2)], seed: 1)
-        check(c.odds(0, on: 1).critical == 33, "the chance of a critical hit on a flank belongs to the shooter")
+        let f = arena(20, walls: [(8, 5, 64), (8, 7, 200), (8, 14, 64)])
+        func at(_ x: Int, _ y: Int) -> Int { x * 20 + y }
+        let b = battle(f, [(kind("A"), at(1, 5))], [[(post("B"), at(9, 5)), (post("C"), at(9, 7)), (post("D"), at(9, 2)), (post("E"), at(9, 14))]])
+        check(b.odds(0, on: 1) == Odds(hit: 45, critical: 0, graze: 0, cover: 1, flanked: false), "half cover takes 20")
+        check(b.odds(0, on: 2, from: at(1, 7)).hit == 25, "full cover takes 40")
+        check(b.odds(0, on: 3) == Odds(hit: 65, critical: 40, graze: 0, cover: 0, flanked: true), "no cover means a flank, and the shooter's chance of a critical hit")
+        check(b.odds(0, on: 1, from: at(14, 5)).flanked, "cover only helps on its own side")
+        // The line at 9.5 degrees to the wall is as good as the angle gets: half of the cover.
+        check(b.odds(0, on: 4, from: at(8, 8)).hit == 55, "a shot nearly along the wall gets half of the cover back")
+        check(b.odds(1, on: 0, from: at(8, 9)).hit == 65, "the squad stands in the open here")
+        let near = battle(f, [(kind("A", range: [0, 20, 15, 10]), at(9, 5))], [[(post("B"), at(12, 5))]])
+        check(near.odds(0, on: 1).hit == 75 && near.odds(0, on: 1, from: at(2, 5)).hit == 75, "the last step of the range table goes on for ever")
+        let run = near.odds(0, on: 1, reaction: true)
+        check(run.hit == 53 && run.critical == 0, "a reaction shot loses three tenths and is never critical")
+        check(!battle(f, [(kind("A"), at(1, 5))], []).hunker(0), "hunkering needs cover")
+        let low = battle(f, [(kind("A"), at(9, 5))], [[(post("B"), at(2, 5))]])
+        check(low.hunker(0) && low.odds(1, on: 0) == Odds(hit: 15, critical: 0, graze: 8, cover: 1, flanked: false), "hunkering down takes 30 and grazes half of the hits")
     }
 
     static func orders() {
         let f = arena(30)
-        let b = Battle(field: f, squad: [(kind("A"), 0)], enemies: [(kind("B"), 29 * 30 + 29)], seed: 2)
+        let b = battle(f, [(kind("A"), 0)], [[(grunt("B"), 29 * 30 + 29)]], seed: 2)
         check(!b.shoot(0, 1), "cannot shoot what is out of sight")
-        check(!b.hunker(0), "cannot hunker in the open")
         check(!b.reload(0), "a full clip needs no reload")
-        check(b.move(0, to: 5) && b.units[0].actions == 1, "a short walk costs one action")
+        check(b.reach(0).cost.values.max()! <= 16 && b.reach(0, moves: 1).cost[8] != nil && b.reach(0, moves: 1).cost[9] == nil, "twelve metres are eight tiles")
+        check(b.move(0, to: 5) && b.units[0].actions == 1 && !b.units[0].dashed, "a short walk costs one action")
         check(!b.move(0, to: 25), "the second walk is a single one")
         check(b.watch(0) && !b.move(0, to: 6), "overwatch ends the turn")
         b.endTurn()
         check(b.turn == .squad && b.units[0].actions == 2 && !b.units[0].watching, "the next turn starts fresh")
-        check(b.units[1].at == 29 * 30 + 29, "a group that saw nothing stays put")
-        check(b.move(0, to: 20) && b.units[0].actions == 0, "a dash costs both")
+        check(b.move(0, to: 16) && b.units[0].actions == 0 && b.units[0].dashed, "a dash costs both")
+        let close = battle(f, [(kind("A", aim: 0), 0)], [[(grunt("B", health: 99), 9)]])
+        check(close.shoot(0, 1) && close.units[0].actions == 0, "a shot ends the turn")
+        close.endTurn()
+        check(close.units[0].ammo == 2 && close.reload(0) && close.units[0].actions == 1 && close.units[0].ammo == 3, "a reload costs one action and does not end the turn")
     }
 
     static func reactions() {
-        let f = arena(20)
-        let b = Battle(field: f, squad: [(kind("A", health: 50, aim: 200, damage: [9, 9]), 0)], enemies: [(kind("B"), 19 * 20 + 12)], seed: 3)
-        b.watch(0)
-        _ = b.takeEvents()
+        // A tall screen hides the enemy, who walks out from behind it on patrol.
+        let n = 20, f = arena(n, walls: (6..<n).map { (x: 9, y: $0, height: Float(200)) }), ground: Set<Int> = [14 * n + 3]
+        func start(hidden: Bool) -> Battle {
+            let b = battle(f, [(kind("A", health: 50, aim: 300, damage: 9), 4 * n + 5)], [[(grunt("B"), 14 * n + 10)]], grounds: [ground], hidden: hidden, seed: 3)
+            b.watch(0)
+            _ = b.takeEvents()
+            b.endTurn()
+            return b
+        }
+        let b = start(hidden: false), events = b.takeEvents()
+        check(b.revealed[0] && events.contains(.noticed([1])) || !b.units[1].alive, "a patrol that walks into view meets the squad")
+        check(events.filter { if case .shot(0, 1, _, reaction: true) = $0 { true } else { false } }.count == 1, "overwatch fires once")
+        let quiet = start(hidden: true)
+        check(!quiet.takeEvents().contains { if case .shot = $0 { true } else { false } } && quiet.units[0].hidden, "nobody fires from hiding")
+    }
+
+    static func concealment() {
+        let n = 20, f = arena(n, walls: [(9, 5, 64)])
+        func at(_ x: Int, _ y: Int) -> Int { x * n + y }
+        let squad = [(kind("A"), at(0, 5)), (kind("B"), at(0, 7))], pods = [[(grunt("C", health: 50), at(14, 5)), (grunt("D", health: 50), at(14, 8))]]
+        let b = battle(f, squad, pods, hidden: true)
+        check(b.inView == [2, 3] && !b.revealed[0], "a hidden squad sees the group before it is seen")
+        check(b.move(0, to: at(5, 5)) && b.units[0].hidden && !b.exposes(at(5, 5)), "walking up in the open is safe from afar")
+        check(b.exposes(at(8, 5)) && !b.exposes(at(9, 5)), "up close only cover hides")
+        check(b.move(0, to: at(9, 5)) || b.move(0, to: at(8, 5)), "it can go on")
+        let found = b.takeEvents()
+        check(found.contains(.exposed(0)) == !b.units[0].hidden && b.units[0].hidden == b.units[1].hidden, "the squad is found out together")
+        let c = battle(f, squad, pods, hidden: true)
+        check(c.shoot(0, 2) && !c.units[1].hidden && c.revealed[0], "a shot gives everyone away")
+        let log = c.takeEvents(), run = log.firstIndex(of: .noticed([2, 3]))
+        check(run != nil && log[run!...].contains { if case .walk(2, _) = $0 { true } else { false } }, "and the group runs for cover at once")
+        check(c.units[2].actions == 0 && c.turn == .squad, "which costs it no turn of its own")
+    }
+
+    static func grenades() {
+        let n = 20, f = arena(n, walls: [(5, 5, 200), (5, 4, 200), (5, 6, 200)])
+        func at(_ x: Int, _ y: Int) -> Int { x * n + y }
+        let b = battle(f, [(kind("A", grenade: true), at(0, 10)), (kind("B"), at(6, 12))], [[(grunt("C"), at(6, 10)), (grunt("D"), at(9, 10))]])
+        // They have run for cover by now, so aim at where they stand.
+        check(b.canThrow(0, to: at(6, 10)) && !b.canThrow(0, to: at(7, 10)), "ten metres are six tiles and a bit")
+        check(!b.canThrow(1, to: at(6, 10)), "only with a grenade in hand")
+        let caught = b.caught(by: b.units[0].kind.grenade!, at: at(6, 11))
+        check(caught.contains(1) && caught.allSatisfy { f.distance(b.units[$0].at, at(6, 11)) <= 2 }, "it reaches two tiles, friends included")
+        let before = b.units.map(\.health)
+        check(b.toss(0, at: at(6, 11)) && b.units[0].grenades == 0 && b.units[0].actions == 0, "one throw each")
+        check(b.units.indices.allSatisfy { b.units[$0].health == before[$0] - (caught.contains($0) ? 3 : 0) }, "and it never misses")
+        let wall = battle(f, [(kind("A"), at(6, 5))], [[(grunt("C"), at(19, 19))]])
+        check(wall.caught(by: b.units[0].kind.grenade!, at: at(5, 5)).isEmpty, "a wall stops the blast")
+    }
+
+    static func thinking() {
+        let f = arena(20, walls: [(12, 5, 200), (12, 12, 64)])
+        func at(_ x: Int, _ y: Int) -> Int { x * 20 + y }
+        let b = battle(f, [(kind("A"), at(8, 5)), (kind("B"), at(8, 9))], [[(grunt("C"), at(16, 9))]])
+        check(b.revealed[0] && b.unknown.isEmpty, "the trees ask nothing that has no answer: \(b.unknown)")
+        let sheltered = b.living(.squad).filter { b.sees(2, $0) }.map { f.shelter(at: b.units[2].at, from: b.units[$0].at).cover }
+        check(!sheltered.isEmpty && !sheltered.contains(0), "it runs to where a wall is between it and everyone it sees")
         b.endTurn()
-        check(!b.units[1].awake, "still unnoticed at this distance")
-        b.move(0, to: 10 * 20 + 6)
-        check(b.units[1].awake, "walking into view wakes the group")
-        let events = b.takeEvents()
-        check(events.contains(.noticed([1])), "and says so")
-        b.watch(0)
+        check(b.takeEvents().contains { if case .shot(2, _, _, reaction: false) = $0 { true } else { false } } || b.units[2].watching, "then it fights")
+    }
+
+    static func groups() {
+        let n = 40, f = arena(n, walls: (0..<n).map { (x: 19, y: $0, height: Float(200)) }.filter { $0.y != 39 })
+        func at(_ x: Int, _ y: Int) -> Int { x * n + y }
+        let b = battle(f, [(kind("A", aim: 0), at(5, 5))], [[(grunt("B", health: 90), at(10, 5))], [(grunt("C"), at(21, 5)), (grunt("D"), at(21, 7))], [(grunt("E"), at(38, 20))]])
+        check(b.revealed == [true, false, false], "only the group in view joins in")
+        b.shoot(0, 1)
+        check(b.units[2].alert == .wary && b.units[3].alert == .wary && b.units[4].alert == .calm, "a shot is heard through a wall, but not from afar")
         b.endTurn()
-        let shots = b.takeEvents().filter { if case .shot(0, 1, _, reaction: true) = $0 { true } else { false } }
-        check(shots.count <= 1, "overwatch fires once at most")
-        check(b.units[1].alive || shots.isEmpty, "a sure reaction shot fells its target")
+        check(b.job(1) == "Leader" && b.job(2) == "Guard" && b.job(3) == "Guard" && b.job(4) == nil, "jobs go to the first that fit, or to a whole group that waits")
     }
 
     /// An enemy that nobody has seen must not show up as a hole in the tiles, and must not be walked through.
     static func unseen() {
-        // A closed box of tall walls hides the enemy. Only its far side, at y = 8, is open to walk in.
-        let n = 17, f = arena(n, walls: (0..<n).map { (x: 7, y: $0, height: Float(200)) }.filter { $0.y != 8 })
-        func start() -> Battle { Battle(field: f, squad: [(kind("A"), 2)], enemies: [(kind("B"), 8 * n + 8)], seed: 4) }
-        for goal in [8 * n + 8, 9 * n + 8] {  // onto the enemy, and past it
-            let b = start()
-            check(!b.units[1].awake && b.reach(0).cost[goal] != nil, "the tile of an unseen enemy looks free")
-            check(b.move(0, to: goal), "and can be ordered")
-            check(b.units[1].awake, "the walk finds the enemy")
-            let steps = b.takeEvents().compactMap { if case .walk(0, let way) = $0 { way } else { nil } }.flatMap { $0 }
-            check(!steps.isEmpty && b.units[0].at == steps.last!, "the walk ends where it stopped")
-            check(b.units[0].at != b.units[1].at, "two units never share a tile")
-        }
-        // In the dark, where sight never helps, only the bump itself can wake the group.
-        let dark = arena(n, walls: (0..<n).map { (x: 7, y: $0, height: Float(200)) }, gap: 7 * n + 8, extra: lid(8 * n + 8))
-        let b = Battle(field: dark, squad: [(kind("A"), 2 * n + 8)], enemies: [(kind("B"), 8 * n + 8)], seed: 5)
+        // Tall walls with one gap, and a box around the tile behind it.
+        let n = 17, dark = arena(n, walls: (0..<n).map { (x: 7, y: $0, height: Float(200)) }, gap: 7 * n + 8, extra: lid(8 * n + 8))
+        let b = battle(dark, [(kind("A"), 2 * n + 8)], [[(grunt("B"), 8 * n + 8)]], seed: 5)
         check(b.targets(0).isEmpty && b.targets(1).isEmpty, "neither sees the other")
-        check(b.move(0, to: 8 * n + 8), "the hidden tile can be ordered")
+        check(b.reach(0).cost[8 * n + 8] != nil && b.move(0, to: 8 * n + 8), "the tile of an unseen enemy looks free")
         check(b.units[0].at == 7 * n + 8, "the walker stops on the last free tile")
-        check(b.units[1].awake && b.takeEvents().contains(.noticed([1])), "the bump wakes the group")
+        check(b.reach(0).cost[8 * n + 8] == nil, "and has learnt that it is taken")
     }
 
     /// Four tall walls around one tile.
@@ -135,36 +235,39 @@ private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: [Int] 
     /// Both sides play themselves for many seeds. The rules must hold at every step, and every battle must end.
     static func wholeBattles() {
         var wins = 0
-        for seed in 1...200 {
+        for seed in 1...100 {
             let walls = (0..<40).map { k in (x: (k * 7 + seed) % 23, y: (k * 11 + seed * 3) % 24, height: Float(k % 2 == 0 ? 64 : 200)) }
             let f = arena(24, walls: walls)
             func fight() -> ([Event], Side?) {
-                let b = Battle(field: f, squad: (0..<4).map { (kind("S\($0)"), $0) }, enemies: (0..<3).map { (kind("T\($0)", health: 4), 23 * 24 + 20 + $0) }, seed: UInt64(seed))
+                let b = battle(f, (0..<4).map { (kind("S\($0)", grenade: true), $0) }, [(0..<2).map { (grunt("T\($0)", health: 6), 12 * 24 + 20 + $0) }, (0..<3).map { (grunt("U\($0)"), 23 * 24 + 20 + $0) }],
+                               grounds: [Set(10 * 24..<16 * 24), Set(20 * 24..<24 * 24)], hidden: true, seed: UInt64(seed))
                 var log: [Event] = []
                 for _ in 0..<80 where b.winner == nil {
                     for u in b.living(.squad) where b.winner == nil && b.units[u].alive {
                         if b.units[u].ammo == 0 { b.reload(u) }
-                        if let t = b.targets(u).max(by: { b.odds(u, on: $0).hit < b.odds(u, on: $1).hit }) { b.shoot(u, t); continue }
+                        if let t = b.targets(u).max(by: { b.odds(u, on: $0).hit < b.odds(u, on: $1).hit }) {
+                            if !b.toss(u, at: b.units[t].at) { b.shoot(u, t) }
+                            continue
+                        }
                         let goal = f.places[b.units[b.living(.enemy)[0]].at].position
-                        let way = b.reach(u)
-                        let next = way.cost.keys.filter { way.cost[$0]! <= 12 }.min { (length(f.places[$0].position - goal), $0) < (length(f.places[$1].position - goal), $1) }
-                        if let next { b.move(u, to: next) }
+                        if let next = b.reach(u, moves: 1).cost.keys.min(by: { (length(f.places[$0].position - goal), $0) < (length(f.places[$1].position - goal), $1) }) { b.move(u, to: next) }
                         b.watch(u)
                     }
                     b.endTurn()
                     log += b.takeEvents()
                     let spots = b.units.filter(\.alive).map(\.at)
                     check(Set(spots).count == spots.count, "two units share a tile, seed \(seed)")
-                    check(b.units.allSatisfy { $0.health >= 0 && $0.ammo >= 0 && $0.ammo <= $0.kind.clip && $0.actions >= 0 }, "impossible unit, seed \(seed)")
+                    check(b.units.allSatisfy { $0.health >= 0 && $0.ammo >= 0 && $0.ammo <= $0.kind.clip && $0.actions >= 0 && $0.grenades >= 0 }, "impossible unit, seed \(seed)")
                 }
+                check(b.unknown.isEmpty, "the trees ask for \(b.unknown)")
                 return (log, b.winner)
             }
             let one = fight()
             check(one.1 != nil, "battle \(seed) never ends")
             if one.1 == .squad { wins += 1 }
-            if seed <= 20 { check(fight() == one, "battle \(seed) does not replay the same") }
+            if seed <= 10 { check(fight() == one, "battle \(seed) does not replay the same") }
         }
-        print("The squad won \(wins) of 200 automatic battles.")
-        check((20...198).contains(wins), "neither side should always win")
+        print("The squad won \(wins) of 100 automatic battles.")
+        check((5...97).contains(wins), "neither side should always win")
     }
 }

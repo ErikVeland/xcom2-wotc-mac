@@ -1,6 +1,6 @@
 # Gatecrasher map viewer
 
-Draws the map of XCOM 2's opening mission with Metal 4, straight from your own installed copy of War of the Chosen. It is a test bed for the native port's map loading and drawing. You can also fight a small battle on it: four rookies against three ADVENT troops, with simplified rules written for this project. It is not the game.
+Draws the map of XCOM 2's opening mission with Metal 4, straight from your own installed copy of War of the Chosen. It is a test bed for the native port's map loading and drawing. You can also fight Gatecrasher's battle on it: four rookies against two ADVENT groups, by the game's own rules as far as [listed below](#rules). It is not the game.
 
 `pack.py` does what the game does when a mission loads. It reads the plot `Plot_CTY_Gatecrasher_Plaza`, fills each building slot and road piece with a map the game allows there, and writes one pack file. `viewer` draws that file.
 
@@ -15,16 +15,32 @@ sh build.sh
 sh build.sh test            # checks the battle rules
 ./viewer gatecrasher.pack --shot picture.png --frames 200   # saves a picture and prints GPU times
 ./viewer gatecrasher.pack --moment shot --shot picture.png   # also squad, walk, enemy and fallen
-python3 -m unittest test_scene test_tiles test_recipes test_skeletal
+python3 -m unittest test_rules test_scene test_tiles test_recipes test_skeletal
 ```
 
 `GAME_FOLDER` is the folder that holds `cookedpcconsole` and `config`. Packs and pictures contain game art, so keep them to yourself. Git ignores both here.
 
 ## Play
 
-Click a tile to move, or a soldier to select one. Tab picks the next soldier. F aims at an enemy and 1 fires. 2 is overwatch, 3 reloads, 4 hunkers down, and Return ends your turn. R starts again after a battle. WASD moves the camera, dragging or Q and E turns it, and scrolling zooms.
+Click a tile to move, or a soldier to select one. Blue tiles cost one action and yellow ones two. While the squad is hidden, an enemy would notice a soldier on a red tile. Tab picks the next soldier. F aims at an enemy and 1 fires. 2 is overwatch, 3 reloads, 4 hunkers down, 5 picks a place for the grenade, and Return ends your turn. R starts again after a battle. WASD moves the camera, dragging or Q and E turns it, and scrolling zooms.
 
-Health, aim, mobility and weapon numbers come from your game's settings files. The values are for Veteran difficulty. There is no concealment, grenades, abilities, climbing, destruction or mission objective yet.
+## Rules
+
+`rules.py` reads the numbers, the enemy groups and the enemy's decision trees from your game's settings files, for Veteran difficulty. `Battle.swift` and `Mind.swift` are new code that follows what the game's scripts do with them. Nothing from the game is in this repository.
+
+- **Hit chance:** aim, range, height, cover, the bonus for a shot nearly along the cover, hunkering and marks. One roll picks a hit, a critical hit, a graze or a miss. As in the game, a struggling squad gets hidden help that the shown odds leave out.
+- **Actions:** shots, overwatch, grenades and hunkering end a soldier's turn. Reloading does not. Mobility is in metres, so 12 is eight tiles.
+- **Concealment:** the squad starts hidden. It is found out, all at once, when a soldier attacks or stands without cover within eight tiles of an enemy that sees them.
+- **Enemies:** a patrol of two and a guard group of three walk their own strips of ground. A group that meets the squad runs for cover at once. Noise and fallen friends draw in groups that have not.
+- **Decisions:** `Mind.swift` runs the game's decision trees. They cover jobs, targets, marking, overwatch, and the scores for each place to move to.
+
+What still differs from the game:
+
+- The game's own code for sight, routes, cover angles and patrol routes is compiled and cannot be read as script. This follows its known behaviour, on tiles that are estimated from the map.
+- A wall shelters a unit from everyone beyond its line. That reading fits the game's settings for cover angles, but it has not been compared with the game.
+- Nothing is destroyed, so grenades and shots do not remove cover. There is no climbing, no bleeding out, no will or panic, no mission objective and no reinforcements.
+- A grenade needs a clear line to where it lands.
+- Enemies never use their grenade, which the game also rules out for this officer on Veteran.
 
 ## Soldiers
 
@@ -54,5 +70,5 @@ The viewer mixes the two nearest frames, and fades from one clip to the next in 
 - The mask channels of armour, skin, eyes and hair are read from the textures and parameter names, because no captured shader shows them. The strength of skin highlights and the shading of hair are guesses. Cloth fuzz and light through skin are missing.
 - All rookies share one face, one haircut and the default armour colour. Eyelashes and the small changes that the game adds to each face are missing.
 - The officer's cape keeps one shape at a guessed angle. In the game it moves as cloth.
-- Soldiers aim level, stand in one pose in and out of cover, and can fall through a wall behind them. Enemies show one tracer for three volleys.
+- There is no throwing clip, so a grenade is a line and a flash. Soldiers aim level, stand in one pose in and out of cover, and can fall through a wall behind them. Enemies show one tracer for three volleys.
 - Doors and other skeletal scenery, decals, light cards and effects are left out.

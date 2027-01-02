@@ -17,7 +17,7 @@ struct Pack: Decodable {
     }
     let vertices, indices, instances, places, paint, triangles: [Int]
     let figures: [Int]  // where the corners and indices of all soldiers are, and the number of indices
-    let rules: Stage.Rules
+    let rules: Stage.Script
     let textures: [Texture]
     let materials: [Material]
     let draws: [[Int]]
@@ -74,7 +74,7 @@ final class Renderer {
     let figureIndices, bones, storedBones: MTLBuffer  // the stored ones hold every frame of every clip
     let figureShadow, figureShadowCutout: MTLRenderPipelineState, figureDraws: [[(draw: [Int], cut: Bool, pipeline: MTLRenderPipelineState)]], boneStart: [Int]
     let draws: [[Int]], groups: [Group], indexBytes: Int
-    let spheres: [SIMD4<Float>], field: Field, rules: Stage.Rules
+    let spheres: [SIMD4<Float>], field: Field, rules: Stage.Script
     let sunDirection = simd_normalize(SIMD3<Float>(-0.45, -0.35, 0.82))
     static let sunTurn: Float = atan2(0.35, 0.45)  // a camera turned this way has the sun behind it
     var targets: (colour: MTLTexture, depth: MTLTexture)?
@@ -452,7 +452,7 @@ final class MapView: NSView {
 
     init(renderer: Renderer, camera: Camera, seed: UInt64, size: NSSize) {
         (self.renderer, self.camera, self.seed) = (renderer, camera, seed)
-        stage = Stage(field: renderer.field, rules: renderer.rules, seed: seed)
+        stage = Stage(field: renderer.field, script: renderer.rules, seed: seed)
         super.init(frame: NSRect(origin: .zero, size: size))
         metal.device = renderer.device; metal.pixelFormat = Renderer.colour
         metal.maximumDrawableCount = Renderer.ahead
@@ -526,7 +526,7 @@ final class MapView: NSView {
         for key in held where stage.press(key) { held.remove(key) }
         if held.remove("r") != nil, stage.battle.winner != nil {
             seed += 1
-            stage = Stage(field: renderer.field, rules: renderer.rules, seed: seed)
+            stage = Stage(field: renderer.field, script: renderer.rules, seed: seed)
         }
         if let focus = stage.takeFocus() { goal = focus }
         if let goal {  // glide to whoever is acting
@@ -570,12 +570,12 @@ print(String(format: "Loaded in %.2f s on %@, %.0f MB of GPU memory", CACurrentM
              Double(renderer.device.currentAllocatedSize) / 1e6))
 
 let seed = options["--seed"].flatMap { UInt64($0) } ?? 1
-if let n = options["--autoplay"].flatMap({ Int($0) }) { autoplay(field: renderer.field, rules: renderer.rules, first: seed, battles: n); exit(0) }
+if let n = options["--autoplay"].flatMap({ Int($0) }) { autoplay(field: renderer.field, script: renderer.rules, first: seed, battles: n); exit(0) }
 
 if let shot = options["--shot"] {
-    var stage = options["--play"] == nil ? nil : Stage(field: renderer.field, rules: renderer.rules, seed: seed)
+    var stage = options["--play"] == nil ? nil : Stage(field: renderer.field, script: renderer.rules, seed: seed)
     if let name = options["--moment"] {
-        guard let (found, view) = moment(name, field: renderer.field, rules: renderer.rules, seed: seed) else { stop("There is no moment \(name) in this battle.") }
+        guard let (found, view) = moment(name, field: renderer.field, script: renderer.rules, seed: seed) else { stop("There is no moment \(name) in this battle.") }
         stage = found
         if options["--camera"] == nil { camera = view }
         print("Camera \([camera.target.x, camera.target.y, camera.target.z, camera.turn, camera.tilt, camera.distance].map { String(format: "%.2f", $0) }.joined(separator: ","))")

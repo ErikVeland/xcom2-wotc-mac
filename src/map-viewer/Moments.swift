@@ -1,8 +1,8 @@
 // Plays a battle up to a given moment in fixed steps, so a picture of it always comes out the same.
 import Foundation
 
-func moment(_ name: String, field: Field, rules: Stage.Rules, seed: UInt64) -> (Stage, Camera)? {
-    let stage = Stage(field: field, rules: rules, seed: seed), step: Float = 1 / 60
+func moment(_ name: String, field: Field, script: Stage.Script, seed: UInt64) -> (Stage, Camera)? {
+    let stage = Stage(field: field, script: script, seed: seed), step: Float = 1 / 60
     func settle(until done: () -> Bool = { false }) -> Bool {
         for _ in 0..<7200 where stage.busy { stage.advance(step); if done() { return true } }
         return false
@@ -18,6 +18,7 @@ func moment(_ name: String, field: Field, rules: Stage.Rules, seed: UInt64) -> (
             switch decide(stage, field) {
             case .press(let key): _ = stage.press(key)
             case .click(let place): click(place)
+            case .toss(let place): _ = stage.press("5"); click(place)
             case .shoot(let t):
                 for _ in stage.battle.units where stage.aimed != t { _ = stage.press("f") }
                 _ = stage.press("1")
@@ -51,9 +52,10 @@ func moment(_ name: String, field: Field, rules: Stage.Rules, seed: UInt64) -> (
         return (stage, view([u], heading(u) + .pi, distance: 420))
     case "enemy":
         let enemies = stage.battle.living(.enemy)
-        guard fight(until: { enemies.contains { stage.awake[$0] } }), !enemies.isEmpty else { return nil }
+        guard fight(until: { enemies.contains { stage.seen[$0] } }), !enemies.isEmpty else { return nil }
         for _ in 0..<30 { stage.advance(step) }
-        return (stage, view(stage.battle.living(.enemy), heading(enemies[0]) + .pi))
+        let seen = stage.battle.living(.enemy).filter { stage.seen[$0] }
+        return seen.isEmpty ? nil : (stage, view(seen, heading(seen[0]) + .pi))
     case "shot":
         guard fight(until: { stage.tracer != nil && stage.battle.units[stage.shooter].side == .squad }) else { return nil }
         return (stage, view([stage.shooter], heading(stage.shooter) + .pi, tilt: 0.2, distance: 420))
