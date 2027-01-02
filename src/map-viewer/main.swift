@@ -456,7 +456,7 @@ final class MapView: NSView {
     var camera: Camera
     private let metal = CAMetalLayer()
     private var stage: Stage
-    private let label = NSTextField(wrappingLabelWithString: "")
+    private let hud = Hud()
     private var seed: UInt64
     private var pointer: SIMD2<Float>?, pressed: NSPoint?, dragged = false, clicked: CFTimeInterval?, goal: SIMD3<Float>?
     private var held = Set<String>(), tapped: [String] = [], link: CADisplayLink?, last = CACurrentMediaTime()
@@ -468,12 +468,11 @@ final class MapView: NSView {
         metal.device = renderer.device; metal.pixelFormat = Renderer.colour
         metal.maximumDrawableCount = Renderer.ahead
         layer = metal; wantsLayer = true
-        label.font = .monospacedSystemFont(ofSize: 15, weight: .medium)
-        label.textColor = .white
-        label.drawsBackground = true; label.backgroundColor = NSColor.black.withAlphaComponent(0.6)
-        label.frame = NSRect(x: 16, y: 16, width: size.width - 32, height: 88)
-        label.autoresizingMask = [.width, .maxYMargin]
-        addSubview(label)
+        hud.frame = bounds
+        hud.autoresizingMask = [.width, .height]
+        hud.press = { [weak self] in self?.tapped.append($0) }
+        hud.pick = { [weak self] in self?.stage.pick($0) }
+        addSubview(hud)
         renderer.queue.addResidencySet(metal.residencySet)
     }
     required init?(coder: NSCoder) { nil }
@@ -555,8 +554,7 @@ final class MapView: NSView {
             camera.target += (goal - camera.target) * min(dt * 5, 1)
             if simd_distance(goal, camera.target) < 4 || !held.isDisjoint(with: ["w", "a", "s", "d"]) { self.goal = nil }
         }
-        let text = stage.status()
-        if label.stringValue != text { label.stringValue = text }
+        hud.screen = stage.screen()
         renderer.hide(stage.broken)
         renderer.render(to: drawable.texture, camera: camera, figures: stage.figures(), overlay: stage.marks(), drawable: drawable)
     }
@@ -574,7 +572,7 @@ while !words.isEmpty {
 guard let path else {
     stop("""
         usage: viewer MAP.pack [--camera x,y,z,turn,tilt,distance] [--cut HEIGHT] [--size WxH] [--seed N]
-                      [--shot OUT.png [--frames N] [--play yes | --moment squad|walk|enemy|shot|fallen|broken]]
+                      [--shot OUT.png [--frames N] [--hud yes] [--play yes | --moment squad|walk|enemy|aim|shot|fallen|broken]]
         """)
 }
 var camera = Camera()
@@ -621,9 +619,18 @@ if let shot = options["--shot"] {
     target.getBytes(&bytes, bytesPerRow: size[0] * 4, from: MTLRegionMake2D(0, 0, size[0], size[1]), mipmapLevel: 0)
     let info = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
     guard let context = CGContext(data: &bytes, width: size[0], height: size[1], bitsPerComponent: 8, bytesPerRow: size[0] * 4,
-                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info), let image = context.makeImage(),
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: info),
           let file = CGImageDestinationCreateWithURL(URL(fileURLWithPath: shot) as CFURL, UTType.png.identifier as CFString, 1, nil)
     else { stop("Could not make the picture.") }
+    if let stage, options["--hud"] != nil {
+        let hud = Hud(frame: NSRect(x: 0, y: 0, width: size[0], height: size[1]))
+        hud.screen = stage.screen()
+        if let sheet = hud.bitmapImageRepForCachingDisplay(in: hud.bounds) {
+            hud.cacheDisplay(in: hud.bounds, to: sheet)
+            if let panels = sheet.cgImage { context.draw(panels, in: hud.bounds) }
+        }
+    }
+    guard let image = context.makeImage() else { stop("Could not make the picture.") }
     CGImageDestinationAddImage(file, image, nil)
     guard CGImageDestinationFinalize(file) else { stop("Could not save the picture.") }
     exit(0)
@@ -634,7 +641,7 @@ app.setActivationPolicy(.regular)
 app.delegate = delegate
 let view = MapView(renderer: renderer, camera: camera, seed: seed, size: NSSize(width: size[0], height: size[1]))
 let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-window.title = "Gatecrasher map (click moves, F or 1 aims, 1 fires, 2 overwatch, 3 reload, 4 hunker, 5 grenade, 6 charge, Tab next soldier, Return ends turn)"
+window.title = "Gatecrasher map viewer"
 window.contentView = view
 window.makeFirstResponder(view)
 window.center(); window.makeKeyAndOrderFront(nil)

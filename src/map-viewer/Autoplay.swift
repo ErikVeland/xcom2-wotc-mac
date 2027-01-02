@@ -58,9 +58,9 @@ func autoplay(field: Field, script: Stage.Script, first: UInt64, battles: Int) {
             }
         }
         func press(_ key: String) {
-            let start = now(), before = stage.status()
+            let start = now(), before = stage.screen()
             _ = stage.press(key)
-            if !stage.busy, stage.status() == before, stage.message.isEmpty || !before.contains(stage.message) { fault("key \(key) gave no answer") }
+            if !stage.busy, stage.screen() == before, stage.message.isEmpty { fault("key \(key) gave no answer") }
             if key == "\r" { turns.append(now() - start) } else { orders.append(now() - start) }
             settle()
         }

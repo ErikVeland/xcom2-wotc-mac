@@ -71,6 +71,8 @@ struct Unit {
     var alive: Bool { health > 0 && bleeding == 0 }  // able to act
 }
 
+/// One thing that changes the chance to hit, or the chance of a critical hit.
+struct Reason: Equatable { let name: String, value: Int, critical: Bool }
 struct Odds: Equatable { var hit = 0, critical = 0, graze = 0, cover = 0; var flanked = false }
 /// The explosive that the squad has come to plant.
 struct Charge {
@@ -179,21 +181,30 @@ final class Battle {
 
     func targets(_ u: Int) -> [Int] { foes(of: u).filter { !units[$0].hidden && sees(u, $0) } }
 
-    func odds(_ u: Int, on t: Int, from place: Int? = nil, reaction: Bool = false) -> Odds {
+    /// `why` takes each thing that changes the chances, for the screen to list.
+    func odds(_ u: Int, on t: Int, from place: Int? = nil, reaction: Bool = false, why: ((Reason) -> Void)? = nil) -> Odds {
         let a = units[u], b = units[t], at = place ?? a.at, n = numbers
         let (cover, angle, side) = field.shelter(at: b.at, from: at), far = Int(field.distance(at, b.at))
         let worth = [0, n.halfCover, n.fullCover][cover]
-        var hit = a.kind.aim - b.kind.defence - worth, critical = a.kind.critical
-        if !a.kind.range.isEmpty { hit += a.kind.range[min(far, a.kind.range.count - 1)] }
+        var hit = 0, critical = 0
+        func add(_ name: String, _ value: Int, critical isCritical: Bool = false) {
+            if isCritical { critical += value } else { hit += value }
+            if value != 0 { why?(Reason(name: name, value: value, critical: isCritical)) }
+        }
+        add("Aim", a.kind.aim)
+        add("Critical chance", a.kind.critical, critical: true)
+        add("Target's defence", -b.kind.defence)
+        add(cover == 2 ? "Full cover" : "Half cover", -worth)
+        if !a.kind.range.isEmpty { add("Distance", a.kind.range[min(far, a.kind.range.count - 1)]) }
         if cover > 0, a.side == .squad, angle < n.angleFar, field.distance(at, b.at) <= n.angleTiles, cover == 2 || !field.extends(b.at, side: side, towards: at) {
             let close = 1 - min(max((angle - n.angleNear) / (n.angleFar - n.angleNear), 0), 1)
-            hit += Int((Float(worth) * n.angleBonus * close).rounded())
+            add("Good angle", Int((Float(worth) * n.angleBonus * close).rounded()))
         }
         func level(_ p: Int) -> Int { Int((field.places[p].position.z / Self.metre).rounded(.down)) }
-        if level(at) >= level(b.at) + n.height { hit += n.heightBonus }
-        if b.hunkered { hit -= n.hunkerDefence }
-        if b.marked > 0 { hit += n.markAim; critical += n.markCritical }
-        if cover == 0 { critical += a.kind.flank }
+        if level(at) >= level(b.at) + n.height { add("Higher ground", n.heightBonus) }
+        if b.hunkered { add("Target is hunkered down", -n.hunkerDefence) }
+        if b.marked > 0 { add("Target is marked", n.markAim); add("Target is marked", n.markCritical, critical: true) }
+        if cover == 0 { add("No cover from here", a.kind.flank, critical: true) }
         hit = min(max(hit, 0), 100)
         if reaction {
             critical = 0

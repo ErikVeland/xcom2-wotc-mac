@@ -17,7 +17,7 @@ final class Stage {
     private(set) var blast: (at: Point, size: Float)?
     private var way = Reach(), risky: Set<Int> = []
     private(set) var message = ""
-    private var lobs: [Int] = []  // where the chosen soldier can throw, while the player picks a place
+    private(set) var lobs: [Int] = []  // where the chosen soldier can throw, while the player picks a place
     private var focus: Point?  // where the camera should look, when it changes
 
     /// The rules and the soldiers' looks, which the pack keeps together.
@@ -47,7 +47,7 @@ final class Stage {
 
     func takeFocus() -> Point? { defer { focus = nil }; return focus }
     var busy: Bool { !waiting.isEmpty || !walk.isEmpty || clock > 0 || pending != nil }
-    private var mine: Bool { !busy && battle.winner == nil && battle.turn == .squad }
+    var mine: Bool { !busy && battle.winner == nil && battle.turn == .squad }
 
     // MARK: Orders from the player
 
@@ -100,6 +100,9 @@ final class Stage {
         else if let best = seen.max(by: { battle.odds(chosen, on: $0).hit < battle.odds(chosen, on: $1).hit }) { take(best) }
         else { message = battle.inView.isEmpty ? "No enemy in sight yet. Move towards the statue to find them." : "\(u.kind.name) cannot see an enemy from here. Move, or press Tab for another soldier." }
     }
+
+    /// A click on an enemy's sign at the side of the screen.
+    func pick(_ t: Int) { if mine { aimed == t ? fire() : aim(t) } }
 
     private func take(_ t: Int) { aimed = t; message = ""; motions[chosen].face(shown[t] - shown[chosen]) }
 
@@ -232,26 +235,6 @@ final class Stage {
     }
 
     // MARK: Drawing
-
-    /// The line of text at the bottom of the window.
-    func status() -> String {
-        guard battle.winner == nil, battle.units.indices.contains(chosen) else { return message }
-        let u = battle.units[chosen]
-        var text = "\(u.kind.name)   Health \(u.health)/\(u.kind.health)   Ammo \(u.ammo)/\(u.kind.clip)   Actions \(u.actions)   Will \(u.will)/\(u.calm)"
-        if u.grenades > 0 { text += "   Grenade" }
-        if u.hidden { text += "   Hidden" }
-        if u.marked > 0 { text += "   Marked" }
-        for b in battle.units where b.bleeding > 0 { text += "   \(b.kind.name) dies in \(b.bleeding) turn\(b.bleeding == 1 ? "" : "s")" }
-        if let c = battle.charge {
-            text += c.planted ? "\nCharge planted. Kill every enemy." : battle.canPlant(chosen) ? "\nPress 6 to plant the charge." : "\nPlant the charge on the statue, and kill every enemy."
-        }
-        if let aimed {
-            let o = battle.odds(chosen, on: aimed), t = battle.units[aimed]
-            text += "\n\(t.kind.name): \(o.hit)% to hit, \(min(o.critical, o.hit))% critical\(o.graze > 0 ? ", \(o.graze)% graze" : ""), \(["no", "half", "full"][o.cover]) cover, health \(t.health)/\(t.kind.health). Press 1 or click again to fire."
-        }
-        if !message.isEmpty { text += "\n" + message }
-        return text
-    }
 
     /// Find what a ray from the eye points at: a unit first, or else a place.
     func point(from eye: Point, along ray: Point, below cut: Float) {

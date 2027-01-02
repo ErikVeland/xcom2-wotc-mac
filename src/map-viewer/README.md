@@ -14,7 +14,7 @@ sh build.sh
 ./viewer gatecrasher.pack
 sh build.sh test            # checks the battle rules
 ./viewer gatecrasher.pack --shot picture.png --frames 200   # saves a picture and prints GPU times
-./viewer gatecrasher.pack --moment shot --shot picture.png   # also squad, walk, enemy and fallen
+./viewer gatecrasher.pack --moment shot --shot picture.png   # also squad, walk, enemy, aim, fallen and broken; --hud yes adds the panels
 python3 -m unittest test_rules test_scene test_recipes test_skeletal
 ```
 
@@ -22,7 +22,11 @@ python3 -m unittest test_rules test_scene test_recipes test_skeletal
 
 ## Play
 
-Click a tile to move, or a soldier to select one. Blue tiles cost one action and yellow ones two. While the squad is hidden, an enemy would notice a soldier on a red tile. Tab picks the next soldier. 1 aims at the easiest target and fires when pressed again. F picks another target, and clicking an enemy works too. While you aim, a click elsewhere only stops aiming. 2 is overwatch, 3 reloads, 4 hunkers down, 5 picks a place for the grenade, 6 plants the charge, and Return ends your turn. R starts again after a battle. WASD moves the camera, dragging or Q and E turns it, and scrolling zooms.
+Click a tile to move, or a soldier to select one. Blue tiles cost one action and yellow ones two. While the squad is hidden, an enemy would notice a soldier on a red tile. WASD moves the camera, dragging or Q and E turns it, and scrolling zooms.
+
+The buttons along the bottom can be clicked or pressed: 1 aims at the easiest target, and fires when pressed again. 2 is overwatch, 3 reloads, 4 hunkers down, 5 picks a place for the grenade, 6 plants the charge, and Return ends your turn. A button that is greyed out says why when you press it. F or a click picks another target, and Tab the next soldier. While you aim, the panel lists everything that changes your chances, and a click elsewhere only stops aiming. R starts again after a battle.
+
+The panels are this viewer's own design, not the game's (`Screen.swift` and `Hud.swift`).
 
 ## Rules
 

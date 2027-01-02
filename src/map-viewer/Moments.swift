@@ -56,6 +56,12 @@ func moment(_ name: String, field: Field, script: Stage.Script, seed: UInt64) ->
         for _ in 0..<30 { stage.advance(step) }
         let seen = stage.battle.living(.enemy).filter { stage.seen[$0] }
         return seen.isEmpty ? nil : (stage, view(seen, heading(seen[0]) + .pi))
+    case "aim":
+        let enemies = stage.battle.living(.enemy)
+        guard fight(until: { !stage.busy && stage.mine && enemies.contains { stage.battle.targets(stage.chosen).contains($0) } && stage.battle.units[stage.chosen].actions > 0 }) else { return nil }
+        if stage.aimed == nil { _ = stage.press("1") }
+        for _ in 0..<30 { stage.advance(step) }
+        return (stage, view([stage.chosen], heading(stage.chosen), distance: 900))
     case "shot":
         guard fight(until: { stage.tracer != nil && stage.battle.units[stage.shooter].side == .squad }) else { return nil }
         return (stage, view([stage.shooter], heading(stage.shooter) + .pi, tilt: 0.2, distance: 420))
