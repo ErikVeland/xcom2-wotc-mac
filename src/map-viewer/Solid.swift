@@ -7,7 +7,7 @@ func dot(_ a: Point, _ b: Point) -> Float { (a * b).sum() }
 func cross(_ a: Point, _ b: Point) -> Point { Point(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
 func length(_ a: Point) -> Float { dot(a, a).squareRoot() }
 
-final class Solid {
+struct Solid {
     private let corners: [Point]   // three for each triangle
     private let owner: [Int32]     // the object that each triangle belongs to, or none at all
     private var gone: Set<Int32> = []
@@ -36,8 +36,27 @@ final class Solid {
 
     private func there(_ t: Int) -> Bool { gone.isEmpty || !gone.contains(owner[t]) }
 
+    /// Objects that reach into a ball.
+    func objects(near p: Point, within r: Float) -> Set<Int> {
+        func cells(_ at: Float, _ origin: Float, _ count: Int) -> ClosedRange<Int> {
+            let a = min(max(Int(((at - r - origin) / Field.tile).rounded(.down)), 0), count - 1), b = Int(((at + r - origin) / Field.tile).rounded(.down))
+            return a...max(a, min(b, count - 1))
+        }
+        var out: Set<Int> = []
+        for x in cells(p.x, low.x, wide) { for y in cells(p.y, low.y, deep) {
+            for k in Int(first[x * deep + y])..<Int(first[x * deep + y + 1]) {
+                let t = Int(listed[k])
+                guard !owner.isEmpty, there(t), !out.contains(Int(owner[t])) else { continue }
+                // The nearest point of the triangle's box is close enough for a blast.
+                let c = corners[t * 3..<t * 3 + 3], least = c.reduce(c.first!, pointwiseMin), most = c.reduce(c.first!, pointwiseMax)
+                if length(pointwiseMin(pointwiseMax(p, least), most) - p) <= r { out.insert(Int(owner[t])) }
+            }
+        } }
+        return out
+    }
+
     /// Take an object away. Returns the box it filled, or nil if it had already gone.
-    func remove(_ object: Int) -> (low: Point, high: Point)? {
+    mutating func remove(_ object: Int) -> (low: Point, high: Point)? {
         let mine = owner.indices.filter { owner[$0] == Int32(object) }
         guard !mine.isEmpty, gone.insert(Int32(object)).inserted else { return nil }
         var box = (low: Point(repeating: .infinity), high: Point(repeating: -.infinity))

@@ -32,6 +32,7 @@ Click a tile to move, or a soldier to select one. Blue tiles cost one action and
 - **Actions:** shots, overwatch, grenades and hunkering end a soldier's turn. Reloading does not. Mobility is in metres, so 12 is eight tiles.
 - **Concealment:** the squad starts hidden. It is found out, all at once, when a soldier attacks or stands without cover within eight tiles of an enemy that sees them.
 - **Mission:** plant the charge at the foot of the statue and kill every enemy, in either order. Planting needs one action left but does not use it, and it gives the squad away.
+- **Destruction:** a grenade breaks every object in its blast that is weak enough, and a missed shot may break the one that it lands on. Damage to objects does not add up, and misses spare the cover that the squad is using. Destroyed objects leave no cover.
 - **Enemies:** a patrol of three and a guard group of three walk their own strips of ground. A group that meets the squad runs for cover at once. Noise and fallen friends draw in groups that have not.
 - **Decisions:** `Mind.swift` runs the game's decision trees. They cover jobs, targets, marking, overwatch, and the scores for each place to move to.
 
@@ -39,7 +40,7 @@ What still differs from the game:
 
 - The game's own code for sight, routes, cover angles and patrol routes is compiled and cannot be read as script. This follows its known behaviour, on tiles that are estimated from the map.
 - A wall shelters a unit from everyone beyond its line. That reading fits the game's settings for cover angles, but it has not been compared with the game.
-- Nothing is destroyed, so grenades and shots do not remove cover. There is no bleeding out, will or panic. The mission has no reinforcements in the game either.
+- Objects do not burn or explode, windows break at the first hit that is strong enough, and a falling floor does no damage. There is no bleeding out, will or panic. The mission has no reinforcements in the game either.
 - A grenade needs a clear line to where it lands.
 - Enemies never use their grenade, which the game also rules out for this officer on Veteran.
 
@@ -67,7 +68,7 @@ The viewer mixes the two nearest frames, and fades from one clip to the next in 
 - Lighting is one sun, one shadow map and a plain sky, not the game's lighting.
 - Strength of lights and signs in daylight is one guessed number, `glow_scale` in `Shaders.metal`.
 - Sign screens, water, vehicle glow and the sunlight that passes through leaves follow the right inputs with guessed arithmetic. Nothing moves yet.
-- Damage is not drawn. Props and buildings turn to rubble where their painted alpha is low, and 16 placed objects use that.
+- Destroyed objects vanish without rubble or debris. Props and buildings turn to rubble where their painted alpha is low, and 16 placed objects use that.
 - The mask channels of armour, skin, eyes and hair are read from the textures and parameter names, because no captured shader shows them. The strength of skin highlights and the shading of hair are guesses. Cloth fuzz and light through skin are missing.
 - All rookies share one face, one haircut and the default armour colour. Eyelashes and the small changes that the game adds to each face are missing.
 - The officer's cape keeps one shape at a guessed angle. In the game it moves as cloth.

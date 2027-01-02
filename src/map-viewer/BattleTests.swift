@@ -57,8 +57,8 @@ private let minds: Minds = {
 private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: Int = 4, flank: Int = 40, range: [Int] = [], mind: String? = nil, grenade: Bool = false, mobility: Float = 12) -> Kind {
     let harm = Harm(damage: damage, spread: 1, plusOne: 0, critical: 2)
     return Kind(name: name, template: mind ?? "Soldier", health: health, aim: aim, defence: 0, dodge: 0, critical: 0, flank: flank,
-                mobility: mobility, sight: 27, detection: 12, noise: 27, ideal: 6, harm: harm, clip: 3, range: range, figure: 0,
-                grenade: grenade ? Grenade(harm: Harm(damage: 3, spread: 0, plusOne: 0, critical: 0), range: 10, radius: 3, noise: 30) : nil, mind: mind, marks: false)
+                mobility: mobility, sight: 27, detection: 12, noise: 27, ideal: 6, harm: harm, clip: 3, breaks: 5, range: range, figure: 0,
+                grenade: grenade ? Grenade(harm: Harm(damage: 3, spread: 0, plusOne: 0, critical: 0), range: 10, radius: 3, noise: 30, breaks: 10) : nil, mind: mind, marks: false)
 }
 private func grunt(_ name: String, health: Int = 5, mobility: Float = 12) -> Kind { kind(name, health: health, mind: "Grunt", mobility: mobility) }
 private func post(_ name: String) -> Kind { grunt(name, mobility: 0) }  // one that stays put
@@ -68,7 +68,7 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
 
 @main enum Tests {
     static func main() {
-        ground(); sight(); paths(); cover(); odds(); orders(); reactions(); concealment(); grenades(); thinking(); groups(); unseen(); objective(); wholeBattles()
+        ground(); sight(); paths(); cover(); odds(); orders(); reactions(); concealment(); grenades(); thinking(); groups(); unseen(); objective(); breaking(); wholeBattles()
         print(failures == 0 ? "All battle checks passed." : "\(failures) checks failed.")
         exit(failures == 0 ? 0 : 1)
     }
@@ -288,6 +288,46 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
         let quiet = start(143, hidden: true)
         check(quiet.units[1].hidden, "the squad starts hidden")
         check(quiet.plant(0) && !quiet.units[1].hidden, "planting gives the squad away")
+    }
+
+    /// A low wall between two sides, made of one object for each tile.
+    static func breaking() {
+        let t = Field.tile, side = 12
+        func rows(toughness: Int) -> Field {
+            func sheet(_ a: Point, _ b: Point, _ c: Point, _ d: Point) -> [Point] { [a, b, c, a, c, d] }
+            let end = Float(side) * t, x = 6 * t
+            var triangles = sheet(.zero, Point(end, 0, 0), Point(end, end, 0), Point(0, end, 0)), owner: [Int32] = [0, 0]
+            for k in 0..<side {
+                let y = Float(k) * t
+                triangles += sheet(Point(x, y, 0), Point(x, y + t, 0), Point(x, y + t, 70), Point(x, y, 70))
+                owner += [Int32(k + 1), Int32(k + 1)]
+            }
+            return Field(triangles: triangles, owner: owner, health: [0] + Array(repeating: toughness, count: side), corner: .zero, wide: side, deep: side)
+        }
+        func start(_ toughness: Int, _ squad: [Kind], enemy: Kind, seed: UInt64 = 1) -> Battle {
+            battle(rows(toughness: toughness), squad.enumerated().map { ($0.element, 2 * side + 5 + $0.offset) }, [[(enemy, 6 * side + 5)]], seed: seed)
+        }
+        func broken(_ b: Battle) -> [Int] { b.takeEvents().flatMap { if case .broke(let all) = $0 { all } else { [Int]() } } }
+        let still = kind("E", health: 50, aim: 0, mind: "Grunt", mobility: 0)
+        for (toughness, falls) in [(10, true), (20, false)] {
+            let b = start(toughness, [kind("A", grenade: true)], enemy: still), f = b.field
+            check(f.places[6 * side + 5].cover[2] == 1, "the wall is cover")
+            check(b.toss(0, at: 6 * side + 5), "the wall is in reach")
+            check(broken(b).contains(6) == falls && (f.places[6 * side + 5].cover[2] == 0) == falls, "a grenade breaks what is weak enough")
+        }
+        var hits = 0
+        for seed in 1...40 {
+            let b = start(5, [kind("A", aim: 0)], enemy: still, seed: UInt64(seed))
+            b.shoot(0, 1)
+            hits += broken(b).count
+        }
+        check(hits > 20, "most misses break something nearby, but only \(hits) of 40 did")
+        for seed in 1...40 {
+            let f = rows(toughness: 5), b = battle(f, [(kind("A", health: 50), 5 * side + 5)], [[(kind("E", aim: 0, mind: "Grunt", mobility: 0), 9 * side + 5)]], seed: UInt64(seed))
+            b.endTurn()
+            check(!broken(b).contains(6), "a miss spares the squad's own cover")
+            check(f.places[5 * side + 5].cover[0] == 1, "a battle leaves the ground it was given alone")
+        }
     }
 
     static func wholeBattles() {

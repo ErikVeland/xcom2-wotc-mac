@@ -5,7 +5,10 @@ struct Mark { var corner, along, up, colour: SIMD4<Float> }
 
 final class Stage {
     private(set) var battle: Battle
-    private let field: Field, looks: [Look]
+    private let looks: [Look]
+    private var field: Field { battle.field }
+    private(set) var broken: Set<Int> = []  // objects that the screen no longer shows
+    private var stray: Point?
     private(set) var chosen = 0, aimed: Int?, hover: Int?
     private(set) var shown: [Point], standing: [Bool], seen: [Bool], health: [Int]  // as the screen has them, which lags behind the rules
     private var motions: [Motion]
@@ -27,10 +30,11 @@ final class Stage {
     }
 
     init(field: Field, script: Script, seed: UInt64) {
-        (self.field, looks) = (field, script.looks)
+        looks = script.looks
         battle = Battle(field: field, rules: script.rules, seed: seed)
         _ = battle.takeEvents()
-        shown = battle.units.map { field.places[$0.at].position }
+        let ground = battle.field
+        shown = battle.units.map { ground.places[$0.at].position }
         standing = battle.units.map(\.alive)
         seen = battle.units.indices.map { [battle] in battle.units[$0].side == .squad || battle.inView.contains($0) }
         health = battle.units.map(\.health)
@@ -178,6 +182,9 @@ final class Stage {
             tracer = (shown[u] + Point(0, 0, Field.eye), end + Point(0, 0, 8), SIMD4(1, 0.75, 0.2, 0.9))
             (pending, clock) = (event, 0.6)
         case .planted(let u): message = "\(name(u)) planted the charge on the statue."; clock = 1
+        case .stray(let p): stray = p
+        case .broke(let objects): broken.formUnion(objects)
+        case .dropped(let u, let place): shown[u] = field.places[place].position
         case .inView(let now): for u in seen.indices where battle.units[u].side == .enemy && standing[u] { seen[u] = now.contains(u) }
         case .exposed(let u): focus = shown[u]; message = "\(name(u)) has been found out. The squad is no longer hidden."; clock = 1
         case .noticed(let group):
@@ -204,7 +211,7 @@ final class Stage {
         let muzzle = look(u).muzzle, from = battle.units[u].kind.name, to = battle.units[t].kind.name
         var end = shown[t] + chest
         switch outcome {
-        case .miss: end += way * 0.4 + Point(0, 0, 40); message = "\(lead)\(from) missed \(to)."
+        case .miss: end = stray ?? end + way * 0.4 + Point(0, 0, 40); stray = nil; message = "\(lead)\(from) missed \(to)."
         case .graze(let n): health[t] = max(health[t] - n, 0); message = "\(lead)\(from) grazed \(to) for \(n)."
         case .hit(let n): health[t] = max(health[t] - n, 0); message = "\(lead)\(from) hit \(to) for \(n)."
         case .critical(let n): health[t] = max(health[t] - n, 0); message = "\(lead)Critical! \(from) hit \(to) for \(n)."

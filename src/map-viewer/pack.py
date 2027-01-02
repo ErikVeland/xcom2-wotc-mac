@@ -147,9 +147,15 @@ def main():
                 materials.append({"name": key, "base": base, **values})
         return material_at[key]
 
-    objects, solid, owner, paints, painted = [], [], [], [], 0  # an object is one placed mesh
-    for name, at in levels:
-        for ref, over, world, cls, paint in instances(lib, lib.package(name), stats):
+    placed, objects, object_at, solid, owner, paints, painted = 0, [], {}, [], [], [], 0  # an object is what breaks as one
+    def add_object(name, health, *key):
+        if key not in object_at:
+            object_at[key] = len(objects)
+            objects.append({"name": name, "health": health})
+        return object_at[key]
+
+    for number, (name, at) in enumerate(levels):
+        for ref, over, world, (actor, cls, health), paint in instances(lib, lib.package(name), stats):
             t = lib.resolve(*ref)
             if not t:
                 problems["mesh not found"] += 1
@@ -160,10 +166,9 @@ def main():
                 meshes[key] = (nv, ni, sections, t[0], v["pos"][i].reshape(-1, 3))
                 vertices.append(v.tobytes()), indices.append(i.astype("<u4").tobytes())
                 nv, ni, counts[key] = nv + len(v), ni + len(i), len(v)
-            base, start, sections, owner, corners = meshes[key]
-            objects.append(key)
+            base, start, sections, home, corners = meshes[key]
+            placed += 1
             one = np.zeros(1, INSTANCE)
-            one["object"] = len(objects) - 1
             one["world"] = m = (world @ at).astype("<f4")
             if paint is not None and len(paint) != counts[key]:
                 problems["painted colours that do not fit the mesh"] += 1
@@ -171,14 +176,18 @@ def main():
                 one["paint"], one["painted"] = (painted - base) % 2 ** 32, 1
                 paints.append(paint.tobytes())
                 painted += len(paint)
-            for s, (mat, lo, tris, _) in enumerate(sections):
-                k = add_material(over[s] if s < len(over) and over[s] else (owner, mat))
+            for s, (mat, lo, tris, _, pieces) in enumerate(sections):
+                k = add_material(over[s] if s < len(over) and over[s] else (home, mat))
                 if k >= 0 and tris:
                     one["material"] = k
-                    draws[k, start + lo, tris * 3, base].append(one.tobytes())
-                    if materials[k]["base"] != "Vegetations_VO" and not door(cls, key):  # soldiers walk through plants
-                        solid.append(inside(corners[lo:lo + tris * 3] @ m[:3, :3] + m[3, :3]))
-                        owner.append(np.full(len(solid[-1]), len(objects) - 1, "<i4"))
+                    for piece, (lo, tris) in enumerate(pieces if pieces and health else [(lo, tris)]):
+                        if not tris:
+                            continue
+                        one["object"] = thing = add_object(key, health, number, actor, piece if pieces else -1)
+                        draws[k, start + lo, tris * 3, base].append(one.tobytes())
+                        if materials[k]["base"] != "Vegetations_VO" and not door(cls, key):  # soldiers walk through plants
+                            solid.append(inside(corners[lo:lo + tris * 3] @ m[:3, :3] + m[3, :3]))
+                            owner.append(np.full(len(solid[-1]), thing, "<i4"))
 
     looks, people, corners = [], [0, 0], ([], [])
     for name, look in figures.LOOKS.items():
@@ -209,7 +218,7 @@ def main():
     out.f.seek(0)
     out.f.write(struct.pack("<8sQQ", b"GCPACK4\0", text_at, length))
     out.f.close()
-    print(f"{len(levels)} levels, {len(objects)} placed meshes, {len(meshes)} unique, "
+    print(f"{len(levels)} levels, {placed} placed meshes, {len(objects)} objects, {sum(o["health"] > 0 for o in objects)} of them breakable, {len(meshes)} unique, "
           f"{sum(r[2] * r[5] for r in rows) // 3:,} triangles, {len(materials)} materials, {len(textures)} textures, {out.at / 1e6:.0f} MB")
     bases = collections.Counter(m["base"] for m in materials)
     print(f"{len(paints)} objects with their own paint. Materials by base:", dict(bases.most_common()))

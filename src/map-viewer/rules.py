@@ -106,10 +106,10 @@ def kind(s, template, label):
             "dodge": int(c.get("dodge", 0)), "critical": int(c.get("critchance", 0)), "flank": int(c["flankingcritchance"]),
             "mobility": c["mobility"], "sight": c["sightradius"], "detection": c["detectionradius"],
             "noise": weapon(base + "_iSoundRange"), "ideal": weapon(template + "_idealRange") if mind else 0,
-            "harm": harm(s, arms), "clip": weapon(base + "_iClipSize"), "range": [int(v) for _, v in sorted(steps, key=lambda p: int(p[0]))],
+            "harm": harm(s, arms), "clip": weapon(base + "_iClipSize"), "breaks": weapon(base + "_iEnvironmentDamage"), "range": [int(v) for _, v in sorted(steps, key=lambda p: int(p[0]))],
             "figure": list(figures.LOOKS).index(template), "mind": mind, "marks": template == "AdvCaptainM1",
             "grenade": grenade and {"harm": harm(s, grenade), "range": weapon(grenade + "_Range"), "radius": weapon(grenade + "_Radius"),
-                                    "noise": weapon(grenade + "_iSoundRange")}}
+                                    "noise": weapon(grenade + "_iSoundRange"), "breaks": weapon(grenade + "_iEnvironmentDamage")}}
 
 
 def trees(s, roots):

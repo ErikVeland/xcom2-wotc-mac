@@ -16,7 +16,8 @@ struct Pack: Decodable {
         let tint, glow, reflect, metal, tile, sharp: [Float], rough: Float
     }
     let vertices, indices, instances, area, paint, triangles: [Int]
-    let objects: [String]
+    struct Thing: Decodable { let name: String, health: Int }
+    let objects: [Thing]
     let figures: [Int]  // where the corners and indices of all soldiers are, and the number of indices
     let rules: Stage.Script
     let textures: [Texture]
@@ -84,6 +85,8 @@ final class Renderer {
     private(set) var gpuMilliseconds: [Double] = []
     private let lock = NSLock()
     private var keep: [MTLAllocation] = []
+    private let placed: UnsafeMutablePointer<Instance>, placedAt: [Int: [Int]]  // everything drawn in the map, and where each object is in it
+    private var hidden: Set<Int> = [], stored: [Int: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)] = [:]
 
     init(pack url: URL, shaders: URL) throws {
         guard let device = MTLCreateSystemDefaultDevice(), device.supportsFamily(.metal4),
@@ -162,7 +165,8 @@ final class Renderer {
                 spheres[i] = SIMD4(m.row0.xyz * middle.x + m.row1.xyz * middle.y + m.row2.xyz * middle.z + m.row3.xyz, radius * stretch)
             }
         }
-        self.spheres = spheres
+        (self.spheres, self.placed) = (spheres, placed)
+        placedAt = Dictionary(grouping: 0..<pack.instances[1]) { Int(placed[$0].object) }
         shown = device.makeBuffer(length: (Self.ahead + 1) * spheres.count * 4, options: .storageModeShared)!
         let all = shown.contents().bindMemory(to: UInt32.self, capacity: spheres.count)
         for i in 0..<spheres.count { all[i] = UInt32(i) }  // the first part lists everything, for shadows
@@ -173,7 +177,8 @@ final class Renderer {
                 return Point(p.0, p.1, p.2)
             }, (0..<pack.triangles[2]).map { raw.loadUnaligned(fromByteOffset: pack.triangles[1] + $0 * 4, as: Int32.self) })
         }
-        field = Field(triangles: triangles, owner: owner, corner: SIMD2(Float(pack.area[0]), Float(pack.area[1])), wide: pack.area[2], deep: pack.area[3])
+        field = Field(triangles: triangles, owner: owner, health: pack.objects.map(\.health),
+                      corner: SIMD2(Float(pack.area[0]), Float(pack.area[1])), wide: pack.area[2], deep: pack.area[3])
         rules = pack.rules
         let figureVertices = buffer(pack.figures[0], pack.figures[1] - pack.figures[0])
         figureIndices = buffer(pack.figures[1], pack.figures[2] * 4)
@@ -294,6 +299,19 @@ final class Renderer {
         }
     }
 
+    /// Leave destroyed objects out of the picture, and bring back the ones that are whole again in a new battle.
+    func hide(_ broken: Set<Int>) {
+        guard broken != hidden else { return }
+        for object in broken.symmetricDifference(hidden) {
+            for i in placedAt[object] ?? [] {
+                let old = placed[i]
+                (placed[i].row0, placed[i].row1, placed[i].row2, placed[i].row3) = stored[i] ?? (.zero, .zero, .zero, .zero)  // no size, so nothing is drawn
+                stored[i] = stored[i] == nil ? (old.row0, old.row1, old.row2, old.row3) : nil
+            }
+        }
+        (hidden, shadowCut) = (broken, .nan)
+    }
+
     private func draw(_ e: MTL4RenderCommandEncoder, _ range: Range<Int>, _ lists: [(Int, Int)]? = nil) {
         for i in range {
             let d = draws[i], (first, count) = lists?[i] ?? (d[4], d[5])
@@ -364,7 +382,7 @@ final class Renderer {
         table.setAddress(markBuffer.gpuAddress + UInt64(markStart), index: 6)
 
         command.beginCommandBuffer(allocator: allocator)
-        if shadowCut != camera.cut {  // nothing in the map moves, so redraw shadows only when the cut changes
+        if shadowCut != camera.cut {  // redraw the map's shadows only when the cut changes or something breaks
             shadowCut = camera.cut
             let p = MTL4RenderPassDescriptor()
             p.depthAttachment.texture = shadows; p.depthAttachment.loadAction = .clear
@@ -521,12 +539,13 @@ final class MapView: NSView {
         guard let drawable = metal.nextDrawable() else { return }
         aim()
         stage.advance(dt)
+        let early = stage.busy ? tapped.last { ["\t", "1", "2", "3", "4", "5", "6", "f"].contains($0) } : nil  // pressed during playback, so it waits
         for key in tapped { _ = stage.press(key) }
         if tapped.contains("r"), stage.battle.winner != nil {
             seed += 1
             stage = Stage(field: renderer.field, script: renderer.rules, seed: seed)
         }
-        tapped.removeAll()
+        tapped = early.map { [$0] } ?? []
         if let focus = stage.takeFocus() { goal = focus }
         if let goal {  // glide to whoever is acting
             camera.target += (goal - camera.target) * min(dt * 5, 1)
@@ -534,6 +553,7 @@ final class MapView: NSView {
         }
         let text = stage.status()
         if label.stringValue != text { label.stringValue = text }
+        renderer.hide(stage.broken)
         renderer.render(to: drawable.texture, camera: camera, figures: stage.figures(), overlay: stage.marks(), drawable: drawable)
     }
 }
@@ -583,6 +603,7 @@ if let shot = options["--shot"] {
     d.usage = .renderTarget; d.storageMode = .shared
     let target = renderer.device.makeTexture(descriptor: d)!
     renderer.residency.addAllocation(target); renderer.residency.commit()
+    renderer.hide(stage?.broken ?? [])
     for _ in 0..<(options["--frames"].flatMap { Int($0) } ?? 1) { renderer.render(to: target, camera: camera, figures: stage?.figures() ?? [], overlay: stage?.marks(plan: options["--moment"] == nil) ?? []) }
     renderer.finish()
     Thread.sleep(forTimeInterval: 0.1)  // timing reports arrive just after the work

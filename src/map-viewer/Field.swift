@@ -33,21 +33,27 @@ final class Field {
         static let low: Float = 44, high: Float = 108  // an obstacle this far above the floor gives half or full cover
     }
     private(set) var places: [Place], links: [[(to: Int, cost: Float)]] = []
-    private let solid: Solid
+    private let health: [Int]  // of each object: the least damage in one blow that destroys it, or 0 if nothing does
+    private var solid: Solid
     private let corner: SIMD2<Float>, wide: Int, deep: Int  // the ground that is surveyed, in tiles
     private var columns: [[Int]] = []                       // the places on each tile
 
     /// Work out the standing places, cover and steps of a map from its solid triangles. `owner` names the object of each triangle.
-    init(triangles: [Point], owner: [Int32] = [], corner: SIMD2<Float>, wide: Int, deep: Int) {
-        (self.corner, self.wide, self.deep, places) = (corner, wide, deep, [])
+    init(triangles: [Point], owner: [Int32] = [], health: [Int] = [], corner: SIMD2<Float>, wide: Int, deep: Int) {
+        (self.corner, self.wide, self.deep, self.health, places) = (corner, wide, deep, health, [])
         solid = Solid(corners: triangles, owner: owner, low: corner - Self.tile, wide: wide + 2, deep: deep + 2)
         columns = Array(repeating: [], count: wide * deep)
         survey(0..<wide, 0..<deep)
     }
 
+    /// The same ground, to be changed without changing this one.
+    init(copying other: Field) {
+        (places, links, solid, health, corner, wide, deep, columns) = (other.places, other.links, other.solid, other.health, other.corner, other.wide, other.deep, other.columns)
+    }
+
     /// A made-up ground with its places already known.
     init(places: [Place], triangles: [Point]) {
-        self.places = places
+        (self.places, health) = (places, [])
         let xs = places.map(\.position.x), ys = places.map(\.position.y)
         corner = SIMD2(xs.min() ?? 0, ys.min() ?? 0) - Self.tile / 2
         (wide, deep) = (Int(((xs.max() ?? 0) - corner.x) / Self.tile) + 1, Int(((ys.max() ?? 0) - corner.y) / Self.tile) + 1)
@@ -151,6 +157,15 @@ final class Field {
     func clear(_ a: Point, _ b: Point) -> Bool { solid.clear(a, b) }
     /// The object that a shot along this line strikes first, if any.
     func struck(_ a: Point, _ b: Point) -> (at: Float, object: Int)? { solid.struck(a, b, first: true) }
+    func toughness(_ object: Int) -> Int { health.indices.contains(object) ? health[object] : 0 }
+    func objects(near p: Point, within r: Float) -> Set<Int> { solid.objects(near: p, within: r) }
+    /// The objects that give cover to someone at a place.
+    func covering(_ i: Int) -> Set<Int> {
+        let p = places[i].position
+        return Set((0..<4).filter { places[i].cover[$0] > 0 }.compactMap { side in
+            struck(p + Point(0, 0, Limit.low), p + Point(0, 0, Limit.low) + Self.sides[side] * Self.tile)?.object
+        })
+    }
 
     func distance(_ a: Int, _ b: Int) -> Float { length(places[a].position - places[b].position) / Self.tile }
 

@@ -8,13 +8,14 @@ struct Harm: Decodable {
     var least: Int { damage - spread }
 }
 /// Distances are in the game's metres, of which a tile has one and a half.
-struct Grenade: Decodable { let harm: Harm; let range, radius, noise: Float }
+struct Grenade: Decodable { let harm: Harm; let range, radius, noise: Float; let breaks: Int }
 
 struct Kind: Decodable {
     let name, template: String
     let health, aim, defence, dodge, critical, flank: Int  // the last two are percent chances of a critical hit
     let mobility, sight, detection, noise, ideal: Float     // metres
     let harm: Harm, clip: Int
+    let breaks: Int         // the damage that a missed shot does to what it lands on
     let range: [Int]        // change in aim at each distance in tiles
     let figure: Int         // which soldier to draw
     let grenade: Grenade?
@@ -74,7 +75,8 @@ struct Blow: Equatable { let unit, damage: Int }
 
 /// What happened, in order, for the screen to play back.
 enum Event: Equatable {
-    case walk(Int, [Int]), shot(Int, Int, Outcome, reaction: Bool), thrown(Int, Int, [Blow]), planted(Int), fell(Int), note(Int, String)
+    case stray(Point)  // where the shot that comes next lands, when it misses
+    case walk(Int, [Int]), shot(Int, Int, Outcome, reaction: Bool), thrown(Int, Int, [Blow]), planted(Int), broke([Int]), dropped(Int, Int), fell(Int), note(Int, String)
     case exposed(Int), noticed([Int]), inView([Int]), turn(Side), over(won: Bool)
 }
 
@@ -105,7 +107,7 @@ final class Battle {
     private var missStreak = 0, hitStreak = 0, posts: Posts, running = false
 
     init(field: Field, numbers: Numbers, minds: Minds, squad: [(Kind, Int)], pods: [[(Kind, Int)]], grounds: [Set<Int>] = [], charge: Charge? = nil, hidden: Bool = true, seed: UInt64) {
-        (self.field, self.numbers, self.minds) = (field, numbers, minds)
+        (self.field, self.numbers, self.minds) = (Field(copying: field), numbers, minds)  // a battle changes its ground
         dice = Dice(state: seed)
         revealed = pods.map { _ in false }
         (self.grounds, self.charge) = (grounds, charge)
@@ -180,7 +182,7 @@ final class Battle {
     }
 
     func canThrow(_ u: Int, to place: Int) -> Bool {
-        guard ready(u), units[u].grenades > 0, let g = units[u].kind.grenade else { return false }
+        guard ready(u), units[u].grenades > 0, field.places[place].open, let g = units[u].kind.grenade else { return false }
         return field.sees(units[u].at, place, within: g.range / Self.metres)
     }
     func caught(by g: Grenade, at place: Int) -> [Int] {
@@ -220,6 +222,7 @@ final class Battle {
         events.append(.thrown(u, place, blows))
         if units[u].hidden { expose(u) }
         for blow in blows { hurt(blow.unit, blow.damage, by: u) }
+        destroy(field.objects(near: field.places[place].position + Point(0, 0, 8), within: g.radius * Self.metre), g.breaks)
         hear(u, at: place, g.noise)
         look()
         settle()
@@ -321,6 +324,7 @@ final class Battle {
                 units[w].ambush = false
             }
             if !units[u].alive || winner != nil { return }
+            if units[u].at != next { done = [units[u].at]; break }  // the floor was shot away
             if units[u].side == .enemy, !alarmed.isEmpty { break }  // a patrol that meets the squad stops there
         }
         show()
@@ -354,10 +358,13 @@ final class Battle {
         case .hit: outcome = .hit(harm(kind.harm))
         case .critical: outcome = .critical(harm(kind.harm) + kind.harm.critical)
         }
+        let lands = outcome == .miss ? stray(u, t) : nil
+        if let lands { events.append(.stray(lands.at)) }
         events.append(.shot(u, t, outcome, reaction: reaction))
         if units[u].hidden { expose(u) }
         if outcome.damage > 0 { hurt(t, outcome.damage, by: u) }
         if units[t].alive { tell(t, Clue(cause: .shotAt, sort: .guess, place: units[u].at, source: u, turn: round)) }
+        if let lands { destroy([lands.object], kind.breaks) }
         hear(u, at: units[u].at, kind.noise, except: t)
         look()
     }
@@ -379,6 +386,39 @@ final class Battle {
         guard winner == nil else { return }
         if living(.squad).isEmpty { winner = .enemy } else if living(.enemy).isEmpty, charge?.planted != false { winner = .squad } else { return }
         events.append(.over(won: winner == .squad))
+    }
+
+    // MARK: What breaks
+
+    /// Where a missed shot lands. The game tries lines around the target and likes one that breaks something, but it spares the squad's own cover.
+    private func stray(_ u: Int, _ t: Int) -> (at: Point, object: Int)? {
+        let from = field.places[units[u].at].position + Point(0, 0, Field.eye), aim = field.places[units[t].at].position + Point(0, 0, Field.chest)
+        let way = aim - from, far = length(way), side = cross(way, Point(0, 0, 1)) / max(length(cross(way, Point(0, 0, 1))), 1), up = cross(side, way) / far
+        let spared = living(.squad).reduce(into: Set<Int>()) { $0.formUnion(field.covering(units[$1].at)) }
+        let widest = 1.2 + 0.8 * min(far / (units[u].kind.sight * Self.metre), 1)
+        var best: (at: Point, object: Int, likes: Bool, off: Float)?
+        for _ in 0..<50 {
+            let off = Float.random(in: 0.8...widest, using: &dice), turn = Float.random(in: -160...160, using: &dice) * .pi / 180
+            let goal = aim + (up * cos(turn) + side * sin(turn)) * off * Self.metre, line = (goal - from) / length(goal - from) * 6000
+            guard let hit = field.struck(from, from + line) else { continue }
+            let gone = hit.at * 6000, hard = field.toughness(hit.object)
+            guard gone >= max(2 * Field.tile, far / 2), !spared.contains(hit.object) else { continue }
+            let likes = hard > 1 && hard <= units[u].kind.breaks
+            if best == nil || (likes && !best!.likes) || (likes == best!.likes && off < best!.off) { best = (from + line * hit.at, hit.object, likes, off) }
+        }
+        return best.map { ($0.at, $0.object) }
+    }
+
+    /// One blow has to be strong enough by itself, because damage to objects does not add up.
+    private func destroy(_ objects: Set<Int>, _ damage: Int) {
+        let broken = objects.filter { field.toughness($0) > 0 && field.toughness($0) <= damage && field.remove($0) }.sorted()
+        guard !broken.isEmpty else { return }
+        events.append(.broke(broken))
+        for u in units.indices where units[u].alive && !field.places[units[u].at].open {
+            guard let floor = field.below(units[u].at) else { continue }
+            units[u].at = floor
+            events.append(.dropped(u, floor))
+        }
     }
 
     // MARK: What the enemy knows

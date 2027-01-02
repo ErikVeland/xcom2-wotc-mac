@@ -2,7 +2,7 @@
 import Foundation
 
 func moment(_ name: String, field: Field, script: Stage.Script, seed: UInt64) -> (Stage, Camera)? {
-    let stage = Stage(field: field, script: script, seed: seed), step: Float = 1 / 60
+    let stage = Stage(field: field, script: script, seed: seed), field = stage.battle.field, step: Float = 1 / 60
     func settle(until done: () -> Bool = { false }) -> Bool {
         for _ in 0..<7200 where stage.busy { stage.advance(step); if done() { return true } }
         return false
@@ -15,7 +15,7 @@ func moment(_ name: String, field: Field, script: Stage.Script, seed: UInt64) ->
     /// Let the simple player fight on until something happens.
     func fight(until done: () -> Bool) -> Bool {
         for _ in 0..<1000 where stage.battle.winner == nil {
-            switch decide(stage, field) {
+            switch decide(stage) {
             case .press(let key): _ = stage.press(key)
             case .click(let place): click(place)
             case .toss(let place): _ = stage.press("5"); click(place)

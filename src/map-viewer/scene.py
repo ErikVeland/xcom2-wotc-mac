@@ -116,7 +116,7 @@ def structs(p, t):
 
 
 def mesh(p, r):
-    """Read the most detailed level of a static mesh: vertices, indices, sections."""
+    """Read the most detailed level of a static mesh: vertices, indices, sections. A section that can break lists its pieces."""
     b, at = p.b, p.start(r)[2] + 56
 
     def bulk(width=None):
@@ -136,8 +136,9 @@ def mesh(p, r):
     sections = []
     for _ in range(count):
         material, _, _, _, first, tris, _, _, slot, parts = struct.unpack_from("<10i", b, at)
+        pieces = [struct.unpack_from("<2i", b, at + 44 + 8 * k) for k in range(parts)]
         at += 44 + 8 * parts + 1
-        sections.append((material, first, tris, slot))
+        sections.append((material, first, tris, slot, pieces))
     at += 8
     pos, n = bulk(12)
     _, stride, _, full = struct.unpack_from("<4I", b, at)
@@ -256,8 +257,20 @@ def painted(p, r):
     return np.frombuffer(p.b, "u1", 4 * n, at + 33).reshape(n, 4)[:, [2, 1, 0, 3]]
 
 
+def toughness(lib, actor):
+    """The least damage in one blow that destroys an actor, or 0 if nothing does."""
+    hard = lib.ref(actor, "Toughness")
+    hard = hard and lib.resolve(*hard)
+    if not hard:
+        return 0
+    v = lib.values(*hard)
+    return 0 if lib.flag(v, "bInvincible") or "Health" not in v else v["Health"][0].i32(v["Health"][1])
+
+
 def instances(lib, p, stats):
-    """Yield (mesh reference, overriding materials, world matrix, actor class, own vertex colours) for visible actors in a level."""
+    """Yield (mesh reference, overriding materials, world matrix, actor, own vertex colours) for visible actors in a level.
+
+    The actor is its number in the level, its class and its toughness."""
     level = p.find("TheWorld.PersistentLevel")[0]
     parts = {}
     for r in range(1, len(p.exports)):
@@ -268,7 +281,7 @@ def instances(lib, p, stats):
             continue
         cls = p.cls(r)
         actor = lib.values(p, r)
-        world = None
+        world, who = None, (r, cls, toughness(lib, actor))
         for c in mine:
             kind = p.cls(c)
             part = lib.values(p, c)
@@ -287,4 +300,4 @@ def instances(lib, p, stats):
             if "Materials" in part:
                 q, t = part["Materials"]
                 over = [(q, x) if x else None for x in q.refs(t)]
-            yield m, over, lib.place(part, PART) @ world, cls, painted(p, c)
+            yield m, over, lib.place(part, PART) @ world, who, painted(p, c)

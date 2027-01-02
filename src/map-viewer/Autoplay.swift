@@ -4,8 +4,8 @@ import Foundation
 enum Order { case press(String), click(Int), shoot(Int), toss(Int) }
 
 /// What a simple player does next: throw at a crowd, take a good shot, or else move up from cover to cover and keep watch. The charge comes last.
-func decide(_ stage: Stage, _ field: Field) -> Order {
-    let battle = stage.battle, u = stage.chosen, unit = battle.units[u]
+func decide(_ stage: Stage) -> Order {
+    let battle = stage.battle, field = battle.field, u = stage.chosen, unit = battle.units[u]
     guard unit.alive, unit.actions > 0 else { return .press("\r") }
     if battle.canPlant(u) { return .press("6") }
     if unit.ammo == 0 { return .press("3") }
@@ -37,7 +37,7 @@ func autoplay(field: Field, script: Stage.Script, first: UInt64, battles: Int) {
     var wins = 0, rounds: [Int] = [], faults: [String] = [], turns: [Double] = [], orders: [Double] = [], longest: Float = 0, unknown: Set<String> = []
 
     for seed in first..<first + UInt64(battles) {
-        let stage = Stage(field: field, script: script, seed: seed), battle = stage.battle
+        let stage = Stage(field: field, script: script, seed: seed), battle = stage.battle, field = battle.field
         var round = 1, steps = 0
         func fault(_ text: String) { faults.append("seed \(seed), round \(round): \(text)") }
 
@@ -47,6 +47,7 @@ func autoplay(field: Field, script: Stage.Script, first: UInt64, battles: Int) {
             while stage.busy, time < 120 { stage.advance(1 / 30); time += 1 / 30 }
             longest = max(longest, time)
             if stage.busy { fault("still busy after two minutes") }
+            if !battle.units.allSatisfy({ !$0.alive || field.places[$0.at].open }) { fault("a unit stands on a floor that has gone") }
             let alive = battle.units.filter(\.alive).map(\.at)
             if Set(alive).count != alive.count { fault("two units share a tile") }
             for (u, unit) in battle.units.enumerated() {
@@ -74,7 +75,7 @@ func autoplay(field: Field, script: Stage.Script, first: UInt64, battles: Int) {
         settle()
         while battle.winner == nil, round <= 60, steps < 1000, faults.count < 200 {
             steps += 1
-            switch decide(stage, field) {
+            switch decide(stage) {
             case .press(let key): press(key); if key == "\r" { round += 1 }
             case .click(let place): click(place)
             case .toss(let place):
