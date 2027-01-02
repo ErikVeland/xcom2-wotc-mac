@@ -47,7 +47,7 @@ What still differs from the game:
 
 - The game's own code for sight, routes, cover angles and patrol routes is compiled and cannot be read as script. This follows its known behaviour, on tiles that are estimated from the map.
 - A wall shelters a unit from everyone beyond its line. That reading fits the game's settings for cover angles, but it has not been compared with the game.
-- Objects do not burn or explode, windows break at the first hit that is strong enough, and a soldier who falls does not hurt the one below. Nobody can be carried. The mission has no reinforcements in the game either.
+- Objects do not burn or explode, and windows break at the first hit that is strong enough. A soldier who falls on somebody lands beside them, and both are hurt. If walls close every side, that soldier still passes through one. Nobody can be carried. The mission has no reinforcements in the game either.
 - A grenade needs a clear line to where it lands.
 - Enemies never use their grenade, which the game also rules out for this officer on Veteran.
 

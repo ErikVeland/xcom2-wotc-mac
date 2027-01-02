@@ -111,7 +111,8 @@ struct Dice: RandomNumberGenerator {
 final class Battle {
     static let metres: Float = 1.5, metre: Float = 64, storey: Float = 256  // metres in a tile, and the map's units in a metre and a storey
     let field: Field, numbers: Numbers, minds: Minds
-    private(set) var units: [Unit], turn = Side.squad, round = 1, winner: Side?
+    var units: [Unit]
+    private(set) var turn = Side.squad, round = 1, winner: Side?
     private(set) var charge: Charge?
     private(set) var inView: [Int] = []           // enemies that the squad sees now
     private(set) var revealed: [Bool]             // for each group: whether it has met the squad
@@ -124,6 +125,21 @@ final class Battle {
     private var dice: Dice, events: [Event] = [], alarmed: [Int] = [], bumped: Set<Int> = []
     private(set) var streaks = [Side.squad: (misses: 0, hits: 0), .enemy: (misses: 0, hits: 0)]  // since the start of the turn of each side
     private var posts: Posts, running = false
+
+    /// A copy to work with away from the main thread.
+    init(copying other: Battle) {
+        (field, numbers, minds) = (Field(copying: other.field), other.numbers, other.minds)
+        (zones, goal, units, revealed, dice, posts) = (other.zones, other.goal, other.units, other.revealed, other.dice, other.posts)
+        take(other)
+    }
+    /// Become what a copy of this battle has become.
+    func take(_ other: Battle) {
+        field.take(other.field)
+        (units, turn, round, winner, charge, inView, revealed) = (other.units, other.turn, other.round, other.winner, other.charge, other.inView, other.revealed)
+        (culprit, uncovered, unknown, plans, quiet) = (other.culprit, other.uncovered, other.unknown, other.plans, other.quiet)
+        (runs, alone, met, dice, events, alarmed, bumped) = (other.runs, other.alone, other.met, other.dice, other.events, other.alarmed, other.bumped)
+        (streaks, posts, running) = (other.streaks, other.posts, other.running)
+    }
 
     init(field: Field, numbers: Numbers, minds: Minds, squad: [(Kind, Int)], pods: [[(Kind, Int)]], zones: [Rules.Zone] = [], goal: Point = .zero, charge: Charge? = nil, hidden: Bool = true, seed: UInt64) {
         (self.field, self.numbers, self.minds) = (Field(copying: field), numbers, minds)  // a battle changes its ground
@@ -480,14 +496,18 @@ final class Battle {
         guard !broken.isEmpty else { return }
         events.append(.broke(broken))
         var falls: [(Int, Int)] = []
-        for u in units.indices where units[u].alive && !field.places[units[u].at].open {
+        // The wounded and the dead fall too. Nobody else can stand where somebody able stands, so who lands there ends up beside them, and both are hurt.
+        for u in units.indices where !field.places[units[u].at].open {
             guard let floor = field.below(units[u].at) else { continue }
             let storeys = Int((field.places[units[u].at].position.z - field.places[floor].position.z) / Self.storey)
-            units[u].at = floor
-            events.append(.dropped(u, floor))
-            if storeys > 0 { falls.append((u, storeys * numbers.fall)) }
+            let under = units.indices.first { $0 != u && units[$0].alive && units[$0].at == floor }, full = taken(except: u)
+            units[u].at = under == nil || !units[u].alive ? floor : field.beside(floor) { !full.contains($0) && field.drops(from: units[u].at, to: $0) } ?? field.beside(floor) { !full.contains($0) } ?? floor
+            events.append(.dropped(u, units[u].at))
+            let harm = max(storeys, 1) * numbers.fall
+            if storeys > 0 || under != nil, units[u].health > 0 { falls.append((u, harm)) }
+            if let under { falls.append((under, harm)) }
         }
-        for (u, damage) in falls { events.append(.hurt(u, damage)); hurt(u, damage, by: culprit) }
+        for (u, damage) in falls where units[u].health > 0 { events.append(.hurt(u, damage)); hurt(u, damage, by: culprit) }
     }
 
     // MARK: What the enemy knows

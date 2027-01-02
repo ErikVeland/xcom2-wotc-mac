@@ -66,6 +66,9 @@ final class Field {
         (corner, wide, deep, columns) = (other.corner, other.wide, other.deep, other.columns)
     }
 
+    /// Become what a copy of this ground has become.
+    func take(_ other: Field) { (places, links, solid, rungs, columns) = (other.places, other.links, other.solid, other.rungs, other.columns) }
+
     /// A made-up ground with its places already known.
     init(places: [Place], triangles: [Point]) {
         (self.places, health, ladders) = (places, [], [])
@@ -135,6 +138,21 @@ final class Field {
     func below(_ i: Int) -> Int? {
         let p = places[i].position, x = Int((p.x - corner.x) / Self.tile), y = Int((p.y - corner.y) / Self.tile)
         return columns[x * deep + y].filter { places[$0].position.z <= p.z + 1 }.max { places[$0].position.z < places[$1].position.z }
+    }
+
+    /// The nearest other place on the same floor that suits.
+    func beside(_ i: Int, _ suits: (Int) -> Bool) -> Int? {
+        let p = places[i].position
+        return places.indices.filter { $0 != i && places[$0].open && abs(places[$0].position.z - p.z) < 48 && distance(i, $0) < 4 && suits($0) }
+            .min { (distance(i, $0), $0) < (distance(i, $1), $1) }
+    }
+
+    /// Whether somebody can fall from one place to another without touching a wall, at the knees or the head.
+    func drops(from i: Int, to j: Int) -> Bool {
+        let a = places[i].position, b = places[j].position
+        let way = (0...13).map { k -> Point in let t = Float(k) / 13;  // walls stand on the edges of tiles, and with 13 steps no step ends on one
+            return Point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t * t) }
+        return [Float(24), 90].allSatisfy { h in zip(way, way.dropFirst()).allSatisfy { clear($0 + Point(0, 0, h), $1 + Point(0, 0, h)) } }
     }
 
     private func survey(_ xs: Range<Int>, _ ys: Range<Int>) {

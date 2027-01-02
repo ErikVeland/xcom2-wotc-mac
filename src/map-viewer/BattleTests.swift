@@ -340,6 +340,45 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
             check(b.toss(0, at: 6 * side + 5), "the wall is in reach")
             check(broken(b).contains(6) == falls && (f.places[6 * side + 5].cover[2] == 0) == falls, "a grenade breaks what is weak enough")
         }
+        // A platform one storey up, over open ground. Object 1 is the platform.
+        func raised(_ squad: [(Kind, Bool)], bleeding: Int? = nil, dead: Int? = nil, walls: Int = 0) -> (Battle, Int, Int) {
+            let end = Float(side) * t, low = 6 * t, high = 7 * t, z: Float = 300
+            func sheet(_ a: Point, _ b: Point, _ c: Point, _ d: Point) -> [Point] { [a, b, c, a, c, d] }
+            let ground = sheet(.zero, Point(end, 0, 0), Point(end, end, 0), Point(0, end, 0)), deck = sheet(Point(low, low, z), Point(high, low, z), Point(high, high, z), Point(low, high, z))
+            let roof = sheet(Point(t, low, z), Point(2 * t, low, z), Point(2 * t, high, z), Point(t, high, z))  // where the thrower stands
+            let edges = [(Point(low, low, 0), Point(low, high, 0)), (Point(high, low, 0), Point(high, high, 0)), (Point(low, low, 0), Point(high, low, 0)), (Point(low, high, 0), Point(high, high, 0))]
+            let round = edges.prefix(walls).flatMap { sheet($0.0, $0.1, $0.1 + Point(0, 0, 270), $0.0 + Point(0, 0, 270)) }  // these cannot break
+            let f = Field(triangles: ground + deck + roof + round, owner: [0, 0, 1, 1, 2, 2] + Array(repeating: 3, count: walls * 2), health: [0, 5, 99, 0], corner: .zero, wide: side, deep: side)
+            func at(_ z: Float) -> Int { f.places.indices.first { length(f.places[$0].position - Point(6.5 * t, 6.5 * t, z)) < 1 }! }
+            let far = f.places.indices.first { length(f.places[$0].position - Point(1.5 * t, 6.5 * t, z)) < 1 }!, away = f.places.indices.first { length(f.places[$0].position - Point(Float(side) * t - 0.5 * t, 0.5 * t, 0)) < 1 }!
+            let (up, down) = (at(z), at(0))
+            let b = battle(f, [(kind("Thrower", grenade: true), far)] + squad.map { ($0.0, $0.1 ? up : down) }, [[(post("E"), away)]])
+            if let bleeding { (b.units[bleeding].health, b.units[bleeding].bleeding) = (1, 3) }
+            if let dead { b.units[dead].health = 0 }
+            return (b, up, down)
+        }
+        func falls(_ b: Battle) -> [Int] { b.takeEvents().compactMap { if case .dropped(let u, _) = $0 { u } else { nil } } }
+        for state in ["able", "bleeding", "dead"] {
+            let (b, up, down) = raised([(kind("A", health: 30), true)], bleeding: state == "bleeding" ? 1 : nil, dead: state == "dead" ? 1 : nil)
+            check(b.units[1].at == up && b.toss(0, at: up) && !b.field.places[up].open, "the platform can be destroyed, \(state)")
+            check(falls(b) == [1] && b.units[1].at == down, "somebody \(state) goes down with the floor")
+            check(state == "able" ? b.units[1].health == 30 - 3 - 2 : b.units[1].health == 0, "the blast and the fall hurt as in the game, \(state): \(b.units[1].health)")
+        }
+        do {
+            let (b, up, down) = raised([(kind("A", health: 30), true), (kind("B", health: 30), false)])
+            check(b.toss(0, at: up) && falls(b) == [1], "only the one on the platform falls")
+            check(b.units[2].at == down && b.units[1].at != down && b.field.places[b.units[1].at].open && b.field.distance(b.units[1].at, down) < 2, "who falls on somebody lands beside them")
+            check(b.units[1].health <= 30 - 3 - 2 && b.units[2].health <= 30 - 2, "both are hurt: \(b.units[1].health), \(b.units[2].health)")
+        }
+        for walls in 1...4 {
+            let (b, up, down) = raised([(kind("A", health: 30), true), (kind("B", health: 30), false)], walls: walls)
+            check(b.toss(0, at: up) && falls(b) == [1] && b.units[1].at != down && b.units[2].at == down, "with \(walls) walls, who falls on somebody still lands elsewhere")
+            check(b.units[1].health <= 30 - 3 - 2 && b.units[2].health <= 30 - 2, "and both are hurt")
+            guard walls < 4 else { continue }
+            let from = b.field.places[up].position, to = b.field.places[b.units[1].at].position
+            let way = (0...61).map { k -> Point in let t = Float(k) / 61; return Point(from.x + (to.x - from.x) * t, from.y + (to.y - from.y) * t, from.z + (to.z - from.z) * t * t) }
+            check([Float(24), 90].allSatisfy { h in zip(way, way.dropFirst()).allSatisfy { b.field.clear($0 + Point(0, 0, h), $1 + Point(0, 0, h)) } }, "nobody falls through a wall, \(walls) of 4 sides closed")
+        }
         var hits = 0
         for seed in 1...40 {
             let b = start(5, [kind("A", aim: 0)], enemy: still, seed: UInt64(seed))
@@ -389,7 +428,7 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
         for seed in 1...100 {
             let walls = (0..<40).map { k in (x: (k * 7 + seed) % 23, y: (k * 11 + seed * 3) % 24, height: Float(k % 2 == 0 ? 64 : 200)) }
             let f = arena(24, walls: walls)
-            func fight() -> ([Event], Side?) {
+            func fight(aside: Bool = false) -> ([Event], Side?) {
                 let b = battle(f, (0..<4).map { (kind("S\($0)", grenade: true), $0) }, [(0..<2).map { (grunt("T\($0)", health: 6), 12 * 24 + 20 + $0) }, (0..<3).map { (grunt("U\($0)"), 23 * 24 + 20 + $0) }],
                                zones: [Rules.Zone(along: 3, width: 16, depth: 6), Rules.Zone(along: -4, width: 16, depth: 4)], goal: f.places[16 * 24 + 12].position, hidden: true, seed: UInt64(seed))
                 var log: [Event] = []
@@ -404,7 +443,11 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
                         if let next = b.reach(u, moves: 1).cost.keys.min(by: { (length(f.places[$0].position - goal), $0) < (length(f.places[$1].position - goal), $1) }) { b.move(u, to: next) }
                         b.watch(u)
                     }
-                    b.endTurn()
+                    if aside {  // a copy takes the enemy's turn on another thread, and the battle becomes what that copy has become
+                        let copy = Battle(copying: b), done = DispatchSemaphore(value: 0)
+                        DispatchQueue.global().async { copy.endTurn(); done.signal() }
+                        done.wait(); b.take(copy)
+                    } else { b.endTurn() }
                     log += b.takeEvents()
                     let spots = b.units.filter(\.alive).map(\.at)
                     check(Set(spots).count == spots.count, "two units share a tile, seed \(seed)")
@@ -417,6 +460,7 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
             check(one.1 != nil, "battle \(seed) never ends")
             if one.1 == .squad { wins += 1 }
             if seed <= 10 { check(fight() == one, "battle \(seed) does not replay the same") }
+            check(fight(aside: true) == one, "battle \(seed) goes another way when a copy takes the enemy's turns")
         }
         print("The squad won \(wins) of 100 automatic battles.")
         check((5...97).contains(wins), "neither side should always win")

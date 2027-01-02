@@ -476,6 +476,7 @@ final class MapView: NSView {
     init(renderer: Renderer, camera: Camera, seed: UInt64, size: NSSize) {
         (self.renderer, self.camera, self.seed) = (renderer, camera, seed)
         stage = Stage(field: renderer.field, script: renderer.rules, seed: seed)
+        stage.aside = true
         director = Director(at: stage.shown[stage.chosen])
         super.init(frame: NSRect(origin: .zero, size: size))
         metal.device = renderer.device; metal.pixelFormat = Renderer.colour
@@ -572,6 +573,7 @@ final class MapView: NSView {
         if tapped.contains("r"), stage.battle.winner != nil {
             seed += 1
             stage = Stage(field: renderer.field, script: renderer.rules, seed: seed)
+            stage.aside = true
             director = Director(at: stage.shown[stage.chosen])
         }
         tapped = early.map { [$0] } ?? []

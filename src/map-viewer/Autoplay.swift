@@ -27,7 +27,10 @@ func decide(_ stage: Stage) -> Order {
         let cover = seen.isEmpty ? [field.places[p].cover.max()!] : seen.map { field.shelter(at: p, from: battle.units[$0].at).cover }
         return cover.map { [-7.5, 3, 6][$0] }.reduce(0, +) / Float(cover.count) - abs(field.distance(p, goal) - 7)
     }
-    let next = battle.reach(u, moves: 1).cost.keys.max { (worth($0), $0) < (worth($1), $1) }
+    let near = battle.reach(u, moves: 1).cost
+    var next = near.keys.max { (worth($0), $0) < (worth($1), $1) }
+    // Going by the distance through walls can go back and forth for ever, so a long search takes the shortest way.
+    if seen.isEmpty, battle.round > 20 { next = field.reach(from: unit.at, limit: .infinity).route(to: goal).last { near[$0] != nil } }
     if unit.actions > 1, let next, next != unit.at { return .click(next) }
     return best.map { .shoot($0) } ?? .press("2")
 }

@@ -55,7 +55,7 @@ final class Stage {
     }
 
     func takeFocus() -> Point? { defer { focus = nil }; return focus }
-    var busy: Bool { !waiting.isEmpty || !walk.isEmpty || clock > 0 || pending != nil }
+    var busy: Bool { thought != nil || !waiting.isEmpty || !walk.isEmpty || clock > 0 || pending != nil }
     var mine: Bool { !busy && battle.winner == nil && battle.turn == .squad }
 
     // MARK: Orders from the player
@@ -139,16 +139,38 @@ final class Stage {
         case "3": if battle.reload(chosen) { ordered() } else { message = battle.units[chosen].actions == 0 ? "Reloading needs an action." : "The magazine is full." }
         case "4": if battle.hunker(chosen) { ordered() } else { message = "Hunkering down needs cover." }
         case "6": if battle.plant(chosen) { ordered() } else { message = battle.charge?.planted == true ? "The charge is already planted." : "Stand at the foot of the statue to plant the charge." }
-        default: battle.endTurn(); ordered()
+        default: if aside { think() } else { battle.endTurn(); ordered() }
         }
         return true
     }
 
     private func ordered() { aimed = nil; message = ""; way = Reach(); risky = []; lobs = []; waiting += battle.takeEvents() }
 
+    /// The enemy works out its whole turn at once, which takes longer than a frame may. So a copy of the battle does it on another thread, and the picture goes on.
+    private final class Thought: @unchecked Sendable {
+        let battle: Battle, done = DispatchSemaphore(value: 0)
+        init(_ battle: Battle) {
+            self.battle = Battle(copying: battle)
+            DispatchQueue.global(qos: .userInteractive).async { self.battle.endTurn(); self.done.signal() }
+        }
+    }
+    private var thought: Thought?
+    /// Battles that play themselves do without the other thread, so that the same frames always show the same things.
+    var aside = false
+
+    private func think() {
+        thought = Thought(battle)
+        ordered()
+    }
+
     // MARK: Playing events back
 
     func advance(_ dt: Float) {
+        if let now = thought, now.done.wait(timeout: .now()) == .success {
+            thought = nil
+            battle.take(now.battle)
+            waiting += battle.takeEvents()
+        }
         for u in motions.indices { motions[u].advance(dt, look(u)) }
         guard busy else { return }
         play(dt)
