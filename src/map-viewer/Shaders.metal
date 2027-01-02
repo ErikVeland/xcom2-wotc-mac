@@ -222,7 +222,8 @@ constant float glow_scale = 0.35;  // the game's own exposure for lights in dayt
 
 static float3 finish(float3 c, float away) {
     c = mix(c, float3(0.50, 0.58, 0.68), 1 - exp(-max(0.0, away - 5000) / 22000)) * 1.15;
-    return saturate(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14));
+    c *= 0.45;  // exposure
+    return pow(saturate(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14)), 1 / 2.2);  // the screen expects gamma-coded colour
 }
 
 static float4 light(Surface s, Varying in, constant Frame &frame, depth2d<float> shadows, depth2d<float> crowd) {
