@@ -4,13 +4,13 @@ using namespace metal;
 struct Vertex { packed_float3 pos; uchar4 tangent, normal; packed_float2 uv; uchar4 colour; };
 struct Instance { float4 row[4]; uint material; uint pad[3]; };  // the engine multiplies row vectors
 struct Material {
-    texture2d<float> diffuse, normal, masks;
+    texture2d<float> diffuse, normal, masks, specular;
     float4 tint, glow;
     float2 tile;
     uint flags;
     uint pad;
 };
-enum { HasDiffuse = 1, HasNormal = 2, HasMasks = 4, Masked = 8, Blended = 16, GlowMask = 32 };
+enum { HasDiffuse = 1, HasNormal = 2, HasMasks = 4, Masked = 8, Blended = 16, GlowMask = 32, HasSpecular = 64, Leaf = 128 };
 
 struct Frame {
     float4x4 view, sun;
@@ -25,20 +25,32 @@ struct Varying {
     uint material [[flat]];
 };
 
-vertex Varying surface_vertex(uint v [[vertex_id]], uint i [[instance_id]],
+// The same fields, plus a clip that lifts off everything over the cut height.
+struct Clipped {
+    float4 position [[position]];
+    float above [[clip_distance]][1];
+    float3 world, normal, tangent;
+    float2 uv;
+    float side [[flat]];
+    uint material [[flat]];
+};
+
+vertex Clipped surface_vertex(uint v [[vertex_id]], uint i [[instance_id]],
                               const device Vertex *vertices [[buffer(0)]],
                               const device Instance *instances [[buffer(1)]],
                               const device Material *materials [[buffer(2)]],
                               constant Frame &frame [[buffer(3)]],
-                              constant float4x4 &projection [[buffer(4)]]) {
+                              constant float4x4 &projection [[buffer(4)]],
+                              const device uint *shown [[buffer(5)]]) {
     const device Vertex &a = vertices[v];
-    const device Instance &m = instances[i];
+    const device Instance &m = instances[shown[i]];
     float3 p = a.pos, n = float3(a.normal.xyz) / 127.5 - 1, t = float3(a.tangent.xyz) / 127.5 - 1;
     float3x3 r(m.row[0].xyz, m.row[1].xyz, m.row[2].xyz);
     float3 scale2 = float3(length_squared(r[0]), length_squared(r[1]), length_squared(r[2]));
-    Varying o;
+    Clipped o;
     o.world = r * p + m.row[3].xyz;
     o.position = projection * float4(o.world, 1);
+    o.above[0] = frame.eye.w - o.world.z;
     o.normal = r * (n / scale2);
     o.tangent = r * t;
     o.side = (a.normal.w > 127 ? 1 : -1) * (determinant(r) < 0 ? -1 : 1);
@@ -50,29 +62,25 @@ vertex Varying surface_vertex(uint v [[vertex_id]], uint i [[instance_id]],
 constexpr sampler wrap(address::repeat, filter::linear, mip_filter::linear, max_anisotropy(8));
 constexpr sampler shadow_sampler(filter::linear, compare_func::less_equal, address::clamp_to_edge);
 
-fragment void shadow_fragment(Varying in [[stage_in]],
-                              const device Material *materials [[buffer(2)]],
-                              constant Frame &frame [[buffer(3)]]) {
-    const device Material &m = materials[in.material];
-    if (in.world.z > frame.eye.w || (m.flags & Masked && m.flags & HasDiffuse && m.diffuse.sample(wrap, in.uv).a < 0.33))
-        discard_fragment();
+static bool cut_out(const device Material &m, float2 uv) {
+    return m.flags & Leaf ? m.masks.sample(wrap, uv).b < 0.33 : m.flags & HasDiffuse && m.diffuse.sample(wrap, uv).a < 0.33;
+}
+
+fragment void shadow_cutout(Varying in [[stage_in]],
+                              const device Material *materials [[buffer(2)]]) {
+    if (cut_out(materials[in.material], in.uv)) discard_fragment();
 }
 
 static float3 sky(float3 d) {
     return mix(float3(0.30, 0.29, 0.27), float3(0.42, 0.55, 0.78), smoothstep(-0.25, 0.5, d.z));
 }
 
-fragment float4 surface_fragment(Varying in [[stage_in]],
-                                 const device Material *materials [[buffer(2)]],
-                                 constant Frame &frame [[buffer(3)]],
-                                 depth2d<float> shadows [[texture(0)]]) {
-    const device Material &m = materials[in.material];
-    if (in.world.z > frame.eye.w) discard_fragment();
+static float4 shade(Varying in, const device Material &m, constant Frame &frame, depth2d<float> shadows) {
     float4 base = m.flags & HasDiffuse ? m.diffuse.sample(wrap, in.uv) : float4(0.32, 0.36, 0.38, 0.45);
-    if (m.flags & Masked && base.a < 0.33) discard_fragment();
     // Props keep reflectance, occlusion, tint area and glow area in the four mask channels,
     // and roughness in the colour texture's alpha.
     float4 k = m.flags & HasMasks ? m.masks.sample(wrap, in.uv) : float4(0.25, 1, 0, 0);
+    if (m.flags & Leaf) k = float4(k.r, 1, 0, 0);  // plants use green and blue for light passing through and the cutout
     float3 colour = mix(base.rgb, dot(base.rgb, float3(0.2126, 0.7152, 0.0722)) * m.tint.rgb * 1.6, k.b * m.tint.a);
     float rough = m.flags & (Masked | Blended) ? 0.7 : clamp(base.a, 0.15, 1.0);
 
@@ -95,12 +103,14 @@ fragment float4 surface_fragment(Varying in [[stage_in]],
     lit *= nl / 9;
 
     float a2 = pow(rough, 4), d = nh * nh * (a2 - 1) + 1, kr = rough * rough * 0.5;
-    float f0 = k.r * k.r * 0.6, f = f0 + (1 - f0) * pow(1 - saturate(dot(v, h)), 5.0) * (1 - rough);
-    float spec = f * a2 / (M_PI_F * d * d) / (4 * (nl * (1 - kr) + kr) * (nv * (1 - kr) + kr) + 1e-4) * nv;
+    // Metals have their own coloured reflectance map. Nothing real reflects less than about 4%.
+    float3 f0 = m.flags & HasSpecular ? m.specular.sample(wrap, in.uv).rgb : float3(max(k.r * k.r * 0.6, 0.04));
+    float3 edge = max(float3(1 - rough), f0) - f0, f = f0 + edge * pow(1 - saturate(dot(v, h)), 5.0);
+    float3 spec = f * a2 / (M_PI_F * d * d) / (4 * (nl * (1 - kr) + kr) * (nv * (1 - kr) + kr) + 1e-4);
     float3 sun = float3(3.1, 2.9, 2.5);
     float3 out = colour * (1 - f0) * (sun * lit / M_PI_F + sky(n) * 0.75 * k.g)
-               + min(spec, 8.0) * sun * lit
-               + sky(reflect(-v, n)) * (f0 + (1 - f0) * pow(1 - nv, 5.0) * (1 - rough)) * k.g * (1 - rough * 0.6);
+               + min(spec, 8.0f) * sun * lit
+               + sky(reflect(-v, n)) * (f0 + edge * pow(1 - nv, 5.0)) * k.g;
     if (m.flags & GlowMask) out += m.glow.rgb * m.glow.a * k.a * 0.35;
     float fog = 1 - exp(-max(0.0, distance(frame.eye.xyz, in.world) - 5000) / 22000);
     out = mix(out, float3(0.50, 0.58, 0.68), fog);
@@ -108,3 +118,27 @@ fragment float4 surface_fragment(Varying in [[stage_in]],
     out = saturate(out * (2.51 * out + 0.03) / (out * (2.43 * out + 0.59) + 0.14));
     return float4(out, m.flags & Blended ? base.a : 1);
 }
+
+// Discarding stops the GPU from skipping hidden surfaces, so only true cutouts do it.
+fragment float4 surface_fragment(Varying in [[stage_in]], const device Material *materials [[buffer(2)]],
+                                 constant Frame &frame [[buffer(3)]], depth2d<float> shadows [[texture(0)]]) {
+    return shade(in, materials[in.material], frame, shadows);
+}
+
+fragment float4 cutout_fragment(Varying in [[stage_in]], const device Material *materials [[buffer(2)]],
+                                constant Frame &frame [[buffer(3)]], depth2d<float> shadows [[texture(0)]]) {
+    if (cut_out(materials[in.material], in.uv)) discard_fragment();
+    return shade(in, materials[in.material], frame, shadows);
+}
+
+struct Mark { float4 corner, along, up, colour; };  // a flat-coloured parallelogram
+struct MarkVarying { float4 position [[position]]; float4 colour; };
+
+vertex MarkVarying mark_vertex(uint v [[vertex_id]], uint i [[instance_id]],
+                               constant float4x4 &projection [[buffer(4)]], const device Mark *marks [[buffer(6)]]) {
+    const device Mark &m = marks[i];
+    float2 at = float2(v == 1 || v == 2 || v == 4, v == 2 || v == 4 || v == 5);
+    return {projection * float4(m.corner.xyz + m.along.xyz * at.x + m.up.xyz * at.y, 1), m.colour};
+}
+
+fragment float4 mark_fragment(MarkVarying in [[stage_in]]) { return in.colour; }

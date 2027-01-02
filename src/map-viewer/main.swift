@@ -1,5 +1,5 @@
 // Draws one Gatecrasher map with Metal 4.
-// usage: viewer MAP.pack [--shot OUT.png] [--camera x,y,z,turn,tilt,distance] [--cut HEIGHT] [--size WxH] [--frames N]
+// Run it without arguments for the options.
 import AppKit
 import Metal
 import QuartzCore
@@ -12,12 +12,12 @@ struct Pack: Decodable {
     struct Texture: Decodable { let name, format: String; let srgb: Bool; let mips: [[Int]] }
     struct Material: Decodable {
         let name, base, blend: String
-        let diffuse, normal, masks: Int
+        let diffuse, normal, masks, specular: Int
         let tile: [Float]
         let scalars: [String: Float]
         let vectors: [String: [Float]]
     }
-    let vertices, indices, instances: [Int]
+    let vertices, indices, instances, places: [Int]
     let textures: [Texture]
     let materials: [Material]
     let draws: [[Int]]
@@ -26,13 +26,14 @@ struct Pack: Decodable {
 // These match the structs in Shaders.metal.
 struct Instance { var row0, row1, row2, row3: SIMD4<Float>; var material: UInt32; var pad: (UInt32, UInt32, UInt32) = (0, 0, 0) }
 struct Material {
-    var diffuse = MTLResourceID(), normal = MTLResourceID(), masks = MTLResourceID(), gap: UInt64 = 0
+    var diffuse = MTLResourceID(), normal = MTLResourceID(), masks = MTLResourceID(), specular = MTLResourceID()
     var tint = SIMD4<Float>(0, 0, 0, 0), glow = SIMD4<Float>(0, 0, 0, 0)
     var tile = SIMD2<Float>(1, 1)
     var flags: UInt32 = 0, pad: UInt32 = 0
 }
 struct Frame { var view, sun: simd_float4x4; var eye, sunDirection: SIMD4<Float> }
-enum Flag { static let diffuse: UInt32 = 1, normal: UInt32 = 2, masks: UInt32 = 4, masked: UInt32 = 8, blended: UInt32 = 16, glow: UInt32 = 32 }
+enum Flag { static let diffuse: UInt32 = 1, normal: UInt32 = 2, masks: UInt32 = 4, masked: UInt32 = 8, blended: UInt32 = 16, glow: UInt32 = 32, specular: UInt32 = 64, leaf: UInt32 = 128 }
+struct Mark { var corner, along, up, colour: SIMD4<Float> }
 
 struct Camera {
     var target = SIMD3<Float>(700, 200, 100), turn: Float = 0.75, tilt: Float = 0.75, distance: Float = 3600, cut: Float = 1e6
@@ -46,23 +47,33 @@ struct Camera {
         return simd_float4x4(rows: [SIMD4(r, -dot(r, eye)), SIMD4(u, -dot(u, eye)), SIMD4(f, -dot(f, eye)), SIMD4(0, 0, 0, 1)])
     }
 
+    static let spread = tan(Float(25) * .pi / 180)  // half the height of the view, one unit away
+
+    /// Direction through a point on screen, where both axes run from -1 to 1.
+    func ray(_ p: SIMD2<Float>, aspect: Float) -> SIMD3<Float> {
+        simd_normalize(forward + right * p.x * aspect * Camera.spread + cross(forward, right) * p.y * Camera.spread)
+    }
+
     func projection(_ aspect: Float) -> simd_float4x4 {
-        let near: Float = 16, far: Float = 60000, s = 1 / tan(Float(25) * .pi / 180)
+        let near: Float = 16, far: Float = 60000, s = 1 / Camera.spread
         let p = simd_float4x4(rows: [SIMD4(s / aspect, 0, 0, 0), SIMD4(0, s, 0, 0),
                                      SIMD4(0, 0, far / (far - near), -near * far / (far - near)), SIMD4(0, 0, 1, 0)])
         return p * Camera.look(eye, forward, right)
     }
 }
 
+extension SIMD4<Float> { var xyz: SIMD3<Float> { SIMD3(x, y, z) } }
+
 final class Renderer {
-    static let colour = MTLPixelFormat.bgra8Unorm, samples = 4, ahead = 3
+    static let colour = MTLPixelFormat.bgra8Unorm, samples = 4, ahead = 3, markLimit = 16384
     let device: MTLDevice, queue: MTL4CommandQueue, residency: MTLResidencySet, table: MTL4ArgumentTable
     let allocators: [MTL4CommandAllocator], command: MTL4CommandBuffer, done: MTLSharedEvent
-    let solid, blended, shadow: MTLRenderPipelineState
+    let solid, cutout, blended, marks, shadow, shadowCutout: MTLRenderPipelineState
     let write, read: MTLDepthStencilState
-    let indices, uniforms: MTLBuffer
+    let indices, uniforms, shown, markBuffer: MTLBuffer
     let shadows: MTLTexture
-    let draws: [[Int]], indexBytes: Int
+    let draws: [[Int]], firstCutout, firstBlended, indexBytes: Int
+    let spheres: [SIMD4<Float>], places: [Place]
     let sunDirection = simd_normalize(SIMD3<Float>(-0.45, -0.35, 0.82))
     var targets: (colour: MTLTexture, depth: MTLTexture)?
     var frame: UInt64 = 0, shadowCut: Float = .nan
@@ -117,13 +128,22 @@ final class Renderer {
             if m.diffuse >= 0 { o.diffuse = textures[m.diffuse].gpuResourceID; o.flags |= Flag.diffuse }
             if m.normal >= 0 { o.normal = textures[m.normal].gpuResourceID; o.flags |= Flag.normal }
             if m.masks >= 0 { o.masks = textures[m.masks].gpuResourceID; o.flags |= Flag.masks }
+            if m.specular >= 0 { o.specular = textures[m.specular].gpuResourceID; o.flags |= Flag.specular }
             if let tint = vector(m.vectors["TintColor"]) { o.tint = SIMD4(tint.x, tint.y, tint.z, 1) }
             if let glow = vector(m.vectors["EmissiveColor"]), let scale = m.scalars["EmissiveScale"],
                m.masks >= 0, pack.textures[m.masks].format == "PF_DXT5" {
                 o.glow = SIMD4(glow.x, glow.y, glow.z, scale); o.flags |= Flag.glow
             }
             let glass = m.base.contains("Glass") && !m.base.contains("Opaque")
-            if glass || m.blend == "BLEND_Translucent" { o.flags |= Flag.blended } else if m.blend == "BLEND_Masked" { o.flags |= Flag.masked }
+            // Most masked materials keep roughness in the colour texture's alpha, so they are drawn solid.
+            // Plants are cut out by the blue mask channel, and signs by alpha.
+            if glass || m.blend == "BLEND_Translucent" {
+                o.flags |= Flag.blended
+            } else if m.base.contains("Vegetations"), m.masks >= 0 {
+                o.flags |= Flag.masked | Flag.leaf
+            } else if m.base.contains("Signage"), m.blend == "BLEND_Masked" {
+                o.flags |= Flag.masked
+            }
             return o
         }
         let instances = device.makeBuffer(length: pack.instances[1] * MemoryLayout<Instance>.stride, options: .storageModeShared)!
@@ -136,9 +156,42 @@ final class Renderer {
                 }
             }
         }
-        // Blended surfaces go last, after everything solid.
-        draws = pack.draws.filter { materials[$0[0]].flags & Flag.blended == 0 } + pack.draws.filter { materials[$0[0]].flags & Flag.blended != 0 }
-        firstBlended = pack.draws.count - pack.draws.filter { materials[$0[0]].flags & Flag.blended != 0 }.count
+        let groups = [0, Flag.masked, Flag.blended].map { kind in
+            pack.draws.filter { materials[$0[0]].flags & (Flag.masked | Flag.blended) == kind }
+        }
+        draws = groups.flatMap { $0 }
+        (firstCutout, firstBlended) = (groups[0].count, groups[0].count + groups[1].count)
+
+        // A sphere around every drawn object, so objects outside the view can be skipped.
+        let corners = vertices.contents(), order = indices.contents().bindMemory(to: UInt32.self, capacity: pack.indices[1])
+        var spheres = [SIMD4<Float>](repeating: .zero, count: pack.instances[1])
+        let placed = instances.contents().bindMemory(to: Instance.self, capacity: pack.instances[1])
+        for d in draws {
+            var low = SIMD3<Float>(repeating: .infinity), high = -low
+            for i in d[1]..<d[1] + d[2] {
+                let p = corners.loadUnaligned(fromByteOffset: (d[3] + Int(order[i])) * 32, as: (Float, Float, Float).self)
+                low = simd_min(low, SIMD3(p.0, p.1, p.2)); high = simd_max(high, SIMD3(p.0, p.1, p.2))
+            }
+            let middle = (low + high) / 2, radius = simd_length(high - low) / 2
+            for i in d[4]..<d[4] + d[5] {
+                let m = placed[i], stretch = [m.row0, m.row1, m.row2].map { simd_length($0.xyz) }.max()!
+                spheres[i] = SIMD4(m.row0.xyz * middle.x + m.row1.xyz * middle.y + m.row2.xyz * middle.z + m.row3.xyz, radius * stretch)
+            }
+        }
+        self.spheres = spheres
+        shown = device.makeBuffer(length: (Self.ahead + 1) * spheres.count * 4, options: .storageModeShared)!
+        let all = shown.contents().bindMemory(to: UInt32.self, capacity: spheres.count)
+        for i in 0..<spheres.count { all[i] = UInt32(i) }  // the first part lists everything, for shadows
+        markBuffer = device.makeBuffer(length: Self.ahead * Self.markLimit * MemoryLayout<Mark>.stride, options: .storageModeShared)!
+        places = (0..<pack.places[1]).map { i in
+            data.withUnsafeBytes { raw in
+                let at = pack.places[0] + i * 32
+                func whole(_ k: Int) -> Int { Int(raw.loadUnaligned(fromByteOffset: at + k, as: Int32.self)) }
+                func real(_ k: Int) -> Float { raw.loadUnaligned(fromByteOffset: at + k, as: Float.self) }
+                return Place(position: SIMD3(real(0), real(4), real(8)), step: [whole(12), whole(16), whole(20), whole(24)],
+                             cover: (28..<32).map { Int(raw[at + $0]) })
+            }
+        }
         let materialBuffer = device.makeBuffer(bytes: materials, length: materials.count * MemoryLayout<Material>.stride, options: .storageModeShared)!
         uniforms = device.makeBuffer(length: Self.ahead * 1024, options: .storageModeShared)!
 
@@ -148,13 +201,13 @@ final class Renderer {
 
         let library = try device.makeLibrary(source: String(contentsOf: shaders, encoding: .utf8), options: nil)
         let compiler = try device.makeCompiler(descriptor: MTL4CompilerDescriptor())
-        func pipeline(_ fragment: String, colour: Bool, blend: Bool) throws -> MTLRenderPipelineState {
+        func pipeline(_ fragment: String?, vertex: String = "surface_vertex", colour: Bool = true, blend: Bool = false) throws -> MTLRenderPipelineState {
             func function(_ name: String) -> MTL4LibraryFunctionDescriptor {
                 let f = MTL4LibraryFunctionDescriptor(); f.library = library; f.name = name; return f
             }
             let d = MTL4RenderPipelineDescriptor()
-            d.vertexFunctionDescriptor = function("surface_vertex")
-            d.fragmentFunctionDescriptor = function(fragment)
+            d.vertexFunctionDescriptor = function(vertex)
+            if let fragment { d.fragmentFunctionDescriptor = function(fragment) }
             d.rasterSampleCount = colour ? Self.samples : 1
             if colour {
                 let c = d.colorAttachments[0]!
@@ -167,29 +220,31 @@ final class Renderer {
             }
             return try compiler.makeRenderPipelineState(descriptor: d)
         }
-        solid = try pipeline("surface_fragment", colour: true, blend: false)
-        blended = try pipeline("surface_fragment", colour: true, blend: true)
-        shadow = try pipeline("shadow_fragment", colour: false, blend: false)
+        solid = try pipeline("surface_fragment")
+        cutout = try pipeline("cutout_fragment")
+        blended = try pipeline("surface_fragment", blend: true)
+        marks = try pipeline("mark_fragment", vertex: "mark_vertex", blend: true)
+        shadow = try pipeline(nil, colour: false)
+        shadowCutout = try pipeline("shadow_cutout", colour: false)
         func depth(_ write: Bool) -> MTLDepthStencilState {
             let d = MTLDepthStencilDescriptor(); d.depthCompareFunction = .lessEqual; d.isDepthWriteEnabled = write
             return device.makeDepthStencilState(descriptor: d)!
         }
         (write, read) = (depth(true), depth(false))
 
-        let td = MTL4ArgumentTableDescriptor(); td.maxBufferBindCount = 5; td.maxTextureBindCount = 1
+        let td = MTL4ArgumentTableDescriptor(); td.maxBufferBindCount = 7; td.maxTextureBindCount = 1
         table = try device.makeArgumentTable(descriptor: td)
         table.setAddress(vertices.gpuAddress, index: 0)
         table.setAddress(instances.gpuAddress, index: 1)
         table.setAddress(materialBuffer.gpuAddress, index: 2)
         table.setTexture(shadows.gpuResourceID, index: 0)
 
-        keep = [vertices, indices, instances, materialBuffer, uniforms, shadows] + textures
+        keep = [vertices, indices, instances, materialBuffer, uniforms, shown, markBuffer, shadows] + textures
         residency.addAllocations(keep)
         residency.commit()
         residency.requestResidency()
         queue.addResidencySet(residency)
     }
-    let firstBlended: Int
 
     private func attachments(_ w: Int, _ h: Int) -> (colour: MTLTexture, depth: MTLTexture) {
         if let t = targets, t.colour.width == w, t.colour.height == h { return t }
@@ -204,16 +259,36 @@ final class Renderer {
         return t
     }
 
-    private func draw(_ e: MTL4RenderCommandEncoder, _ range: Range<Int>) {
-        for d in draws[range] {
+    /// List the objects in view for this frame. Returns each draw's first entry and count.
+    private func cull(_ view: simd_float4x4, eye: SIMD3<Float>, cut: Float, slot: Int) -> [(Int, Int)] {
+        let start = (slot + 1) * spheres.count
+        let list = shown.contents().bindMemory(to: UInt32.self, capacity: shown.length / 4)
+        let r = view.transpose  // its columns are the rows of the matrix
+        let planes = [r[3] + r[0], r[3] - r[0], r[3] + r[1], r[3] - r[1], r[2]].map { $0 / simd_length($0.xyz) }
+        var next = start
+        return draws.map { d in
+            let first = next
+            for i in d[4]..<d[4] + d[5] {
+                let s = spheres[i], p = SIMD4(s.xyz, 1)
+                if s.z - s.w > cut || s.w < simd_distance(s.xyz, eye) * 0.0012 { continue }
+                if planes.allSatisfy({ simd_dot($0, p) > -s.w }) { list[next] = UInt32(i); next += 1 }
+            }
+            return (first, next - first)
+        }
+    }
+
+    private func draw(_ e: MTL4RenderCommandEncoder, _ range: Range<Int>, _ lists: [(Int, Int)]? = nil) {
+        for i in range {
+            let d = draws[i], (first, count) = lists?[i] ?? (d[4], d[5])
+            if count == 0 { continue }
             e.drawIndexedPrimitives(primitiveType: .triangle, indexCount: d[2], indexType: .uint32,
                                     indexBuffer: indices.gpuAddress + UInt64(d[1] * 4), indexBufferLength: indexBytes - d[1] * 4,
-                                    instanceCount: d[5], baseVertex: d[3], baseInstance: d[4])
+                                    instanceCount: count, baseVertex: d[3], baseInstance: first)
         }
     }
 
     /// Encode and submit one frame. A drawable is presented; a plain texture is only filled.
-    func render(to target: MTLTexture, camera: Camera, drawable: CAMetalDrawable? = nil) {
+    func render(to target: MTLTexture, camera: Camera, overlay: [Mark] = [], drawable: CAMetalDrawable? = nil) {
         frame += 1
         if frame > UInt64(Self.ahead) { done.wait(untilSignaledValue: frame - UInt64(Self.ahead), timeoutMS: 2000) }
         let slot = Int(frame % UInt64(Self.ahead)), allocator = allocators[slot], at = slot * 1024
@@ -228,6 +303,13 @@ final class Renderer {
         var uniform = Frame(view: view, sun: sun, eye: SIMD4(camera.eye, camera.cut), sunDirection: SIMD4(sunDirection, 0))
         (uniforms.contents() + at).copyMemory(from: &uniform, byteCount: MemoryLayout<Frame>.size)
         table.setAddress(uniforms.gpuAddress + UInt64(at), index: 3)
+        table.setAddress(shown.gpuAddress, index: 5)
+        let lists = cull(view, eye: camera.eye, cut: camera.cut, slot: slot)
+        let markCount = min(overlay.count, Self.markLimit), markStart = slot * Self.markLimit * MemoryLayout<Mark>.stride
+        overlay.withUnsafeBytes { raw in
+            if markCount > 0 { (markBuffer.contents() + markStart).copyMemory(from: raw.baseAddress!, byteCount: markCount * MemoryLayout<Mark>.stride) }
+        }
+        table.setAddress(markBuffer.gpuAddress + UInt64(markStart), index: 6)
 
         command.beginCommandBuffer(allocator: allocator)
         if shadowCut != camera.cut {  // nothing in the map moves, so redraw shadows only when the cut changes
@@ -239,7 +321,9 @@ final class Renderer {
             e.setRenderPipelineState(shadow); e.setDepthStencilState(write)
             table.setAddress(uniforms.gpuAddress + UInt64(at + MemoryLayout<simd_float4x4>.stride), index: 4)
             e.setArgumentTable(table, stages: [.vertex, .fragment])
-            draw(e, 0..<firstBlended)
+            draw(e, 0..<firstCutout)
+            e.setRenderPipelineState(shadowCutout)
+            draw(e, firstCutout..<firstBlended)
             e.barrier(afterStages: .fragment, beforeQueueStages: .fragment, visibilityOptions: .device)
             e.endEncoding()
         }
@@ -253,9 +337,15 @@ final class Renderer {
         table.setAddress(uniforms.gpuAddress + UInt64(at), index: 4)
         e.setArgumentTable(table, stages: [.vertex, .fragment])
         e.setRenderPipelineState(solid); e.setDepthStencilState(write)
-        draw(e, 0..<firstBlended)
+        draw(e, 0..<firstCutout, lists)
+        e.setRenderPipelineState(cutout)
+        draw(e, firstCutout..<firstBlended, lists)
         e.setRenderPipelineState(blended); e.setDepthStencilState(read)
-        draw(e, firstBlended..<draws.count)
+        draw(e, firstBlended..<draws.count, lists)
+        if markCount > 0 {
+            e.setRenderPipelineState(marks); e.setDepthStencilState(write)
+            e.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 6, instanceCount: markCount)
+        }
         e.endEncoding()
         command.endCommandBuffer()
 
@@ -280,10 +370,12 @@ final class MapView: NSView {
     let renderer: Renderer
     var camera: Camera
     private let metal = CAMetalLayer()
+    private let squad: Walker
+    private var pointer: SIMD2<Float>?, dragged = false
     private var held = Set<String>(), link: CADisplayLink?, last = CACurrentMediaTime()
 
-    init(renderer: Renderer, camera: Camera, size: NSSize) {
-        (self.renderer, self.camera) = (renderer, camera)
+    init(renderer: Renderer, camera: Camera, walker: Walker, size: NSSize) {
+        (self.renderer, self.camera, squad) = (renderer, camera, walker)
         super.init(frame: NSRect(origin: .zero, size: size))
         metal.device = renderer.device; metal.pixelFormat = Renderer.colour
         metal.maximumDrawableCount = Renderer.ahead
@@ -305,7 +397,27 @@ final class MapView: NSView {
     override func scrollWheel(with event: NSEvent) {
         camera.distance = min(max(camera.distance * exp(-Float(event.scrollingDeltaY) * 0.01), 300), 12000)
     }
+    override func updateTrackingAreas() {
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self))
+        super.updateTrackingAreas()
+    }
+    private func point(_ event: NSEvent) -> SIMD2<Float> {
+        let p = convert(event.locationInWindow, from: nil)
+        return SIMD2(Float(p.x / max(bounds.width, 1)) * 2 - 1, Float(p.y / max(bounds.height, 1)) * 2 - 1)
+    }
+    override func mouseMoved(with event: NSEvent) { pointer = point(event) }
+    override func mouseDown(with event: NSEvent) { dragged = false }
+    override func mouseUp(with event: NSEvent) {
+        pointer = point(event)
+        if !dragged { aim(); squad.go() }
+    }
+    private func aim() {
+        guard let pointer else { return }
+        squad.target = squad.pick(from: camera.eye, along: camera.ray(pointer, aspect: Float(bounds.width / max(bounds.height, 1))), below: camera.cut)
+    }
     override func mouseDragged(with event: NSEvent) {
+        dragged = true
         camera.turn += Float(event.deltaX) * 0.006
         camera.tilt = min(max(camera.tilt + Float(event.deltaY) * 0.006, 0.08), 1.55)
     }
@@ -326,7 +438,10 @@ final class MapView: NSView {
         let size = CGSize(width: max(bounds.width * scale, 1), height: max(bounds.height * scale, 1))
         if metal.drawableSize != size { metal.drawableSize = size; metal.contentsScale = scale }
         guard let drawable = metal.nextDrawable() else { return }
-        renderer.render(to: drawable.texture, camera: camera, drawable: drawable)
+        aim()
+        squad.advance(dt)
+        if held.remove("t") != nil { squad.visible.toggle() }
+        renderer.render(to: drawable.texture, camera: camera, overlay: squad.marks(), drawable: drawable)
     }
 }
 
@@ -339,7 +454,12 @@ while !words.isEmpty {
     let word = words.removeFirst()
     if word.hasPrefix("--") { guard !words.isEmpty else { stop("\(word) needs a value.") }; options[word] = words.removeFirst() } else { path = word }
 }
-guard let path else { stop("usage: viewer MAP.pack [--shot OUT.png] [--camera x,y,z,turn,tilt,distance] [--cut HEIGHT] [--size WxH] [--frames N]") }
+guard let path else {
+    stop("""
+        usage: viewer MAP.pack [--camera x,y,z,turn,tilt,distance] [--cut HEIGHT] [--size WxH] [--start x,y]
+                      [--shot OUT.png [--frames N] [--target x,y]]
+        """)
+}
 var camera = Camera()
 if let c = options["--camera"]?.split(separator: ",").compactMap({ Float($0) }) {
     guard c.count == 6 else { stop("--camera needs six numbers.") }
@@ -354,12 +474,22 @@ let shaders = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathCom
 let renderer = try Renderer(pack: URL(fileURLWithPath: path), shaders: shaders)
 print(String(format: "Loaded in %.2f s on %@", CACurrentMediaTime() - started, renderer.device.name))
 
+func spot(_ name: String) -> SIMD2<Float>? {
+    guard let text = options[name] else { return nil }
+    let p = text.split(separator: ",").compactMap { Float($0) }
+    guard p.count == 2 else { stop("\(name) needs x,y.") }
+    return SIMD2(p[0], p[1])
+}
+guard let walker = Walker(places: renderer.places, start: spot("--start") ?? SIMD2(-384, -1900)) else { stop("The map has nowhere to stand.") }
+
 if let shot = options["--shot"] {
+    walker.visible = options["--target"] != nil
+    walker.target = spot("--target").flatMap { walker.nearest($0) }
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.colour, width: size[0], height: size[1], mipmapped: false)
     d.usage = .renderTarget; d.storageMode = .shared
     let target = renderer.device.makeTexture(descriptor: d)!
     renderer.residency.addAllocation(target); renderer.residency.commit()
-    for _ in 0..<(options["--frames"].flatMap { Int($0) } ?? 1) { renderer.render(to: target, camera: camera) }
+    for _ in 0..<(options["--frames"].flatMap { Int($0) } ?? 1) { renderer.render(to: target, camera: camera, overlay: walker.marks()) }
     renderer.finish()
     Thread.sleep(forTimeInterval: 0.1)  // timing reports arrive just after the work
     let times = renderer.times()
@@ -383,9 +513,9 @@ if let shot = options["--shot"] {
 let app = NSApplication.shared, delegate = Delegate()
 app.setActivationPolicy(.regular)
 app.delegate = delegate
-let view = MapView(renderer: renderer, camera: camera, size: NSSize(width: size[0], height: size[1]))
+let view = MapView(renderer: renderer, camera: camera, walker: walker, size: NSSize(width: size[0], height: size[1]))
 let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-window.title = "Gatecrasher map (WASD move, Q and E turn, scroll zooms, [ and ] lift roofs)"
+window.title = "Gatecrasher map (click to walk, WASD move, Q and E turn, scroll zooms, [ and ] lift roofs, T hides tiles)"
 window.contentView = view
 window.makeFirstResponder(view)
 window.center(); window.makeKeyAndOrderFront(nil)
