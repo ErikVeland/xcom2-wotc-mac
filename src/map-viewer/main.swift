@@ -367,8 +367,10 @@ final class Renderer {
 
     /// Encode and submit one frame. A drawable is presented; a plain texture is only filled.
     func render(to target: MTLTexture, camera: Camera, figures: [Figure] = [], overlay: [Mark] = [], drawable: CAMetalDrawable? = nil) {
-        frame += 1
-        if frame > UInt64(Self.ahead) { done.wait(untilSignaledValue: frame - UInt64(Self.ahead), timeoutMS: 2000) }
+        let next = frame + 1
+        // The GPU may still read this frame's share of the buffers. If it does not finish in time, leave them alone and try again later.
+        if next > UInt64(Self.ahead), !done.wait(untilSignaledValue: next - UInt64(Self.ahead), timeoutMS: 2000) { return }
+        frame = next
         let slot = Int(frame % UInt64(Self.ahead)), allocator = allocators[slot], at = slot * 1024
         allocator.reset()
         let (colour, depth) = attachments(target.width, target.height)
