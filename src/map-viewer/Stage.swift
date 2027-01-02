@@ -18,6 +18,9 @@ final class Stage {
     private var way = Reach(), risky: Set<Int> = []
     private(set) var message = ""
     private(set) var lobs: [Int] = []  // where the chosen soldier can throw, while the player picks a place
+    private var shooting: Director.Scene?
+    /// What the camera should show.
+    var scene: Director.Scene { shooting ?? (mine ? aimed.map { .aim(chosen, $0) } : nil) ?? .plan }
     private var focus: Point?  // where the camera should look, when it changes
 
     /// The rules and the soldiers' looks, which the pack keeps together.
@@ -138,6 +141,7 @@ final class Stage {
         for u in motions.indices { motions[u].advance(dt, look(u)) }
         guard busy else { return }
         play(dt)
+        if !busy { shooting = nil }
         guard !busy, battle.winner == nil else { return }
         // Everything has been shown, so hand control back to the player.
         if !battle.units[chosen].alive || battle.units[chosen].actions == 0 { nextSoldier() } else { plan() }
@@ -156,7 +160,7 @@ final class Stage {
             while left > 0, let next = walk.first {
                 let gap = next - shown[u], far = length(gap)
                 motions[u].face(gap)
-                if far > left { shown[u] += gap / far * left; return }
+                if far > left { shown[u] += gap / far * left; focus = shown[u]; return }
                 shown[u] = next; left -= far
                 walk.removeFirst()
             }
@@ -171,17 +175,21 @@ final class Stage {
         /// What the player cannot see takes no time and is not told.
         func unseen(_ u: Int) -> Bool { !seen[u] }
         switch event {
+        case .stray, .broke, .fell, .bleeds: break  // these belong to the shot before them
+        default: shooting = nil
+        }
+        switch event {
         case .walk(let u, let route) where unseen(u):
             shown[u] = field.places[route.last!].position
         case .walk(let u, let route):
             walk = route.map { field.places[$0].position }
             motions[u].play(.run)
-            if battle.units[u].side == .enemy { focus = walk.last }
             return
         case .shot(let u, let t, _, _):  // the weapon goes off a little way into the clip
             motions[u].face(shown[t] - shown[u])
             motions[u].play(.fire)
             (pending, clock) = (event, look(u).shots.first ?? 0)
+            shooting = .fire(u, t)
         case .bleeds(let u): (standing[u], health[u]) = (false, 1); motions[u].play(.fall); message += " \(name(u)) is bleeding out."; clock = 1
         case .fell(let u) where !standing[u]: health[u] = 0; message = "\(name(u)) has died."; clock = 1  // someone who was bleeding out
         case .fell(let u): standing[u] = false; motions[u].play(.fall); message += " \(name(u)) is down."; clock = 1
@@ -231,6 +239,8 @@ final class Stage {
         }
         shooter = u
         tracer = (shown[u] + Figure.turned(Point(muzzle[0], muzzle[1], muzzle[2]), motions[u].heading), end, outcome == .miss ? SIMD4(1, 1, 1, 0.8) : SIMD4(1, 0.35, 0.1, 1))
+        let fell = health[t] == 0
+        if fell || (u + t + battle.round) % 2 == 0 { shooting = .hit(u, t, fell: fell) }
         clock = 0.9
     }
 

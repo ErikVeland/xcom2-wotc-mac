@@ -37,7 +37,7 @@ struct Frame { var view, sun, crowd: simd_float4x4; var eye, sunDirection: SIMD4
 struct Group { let range: Range<Int>; let cut, blended: Bool; let pipeline: MTLRenderPipelineState }  // draws that share a pipeline
 
 struct Camera {
-    var target = SIMD3<Float>(700, 200, 100), turn: Float = 0.75, tilt: Float = 0.75, distance: Float = 3600, cut: Float = 1e6
+    var target = SIMD3<Float>(700, 200, 100), turn: Float = 0.75, tilt: Float = 0.75, distance: Float = 3600, cut: Float = 1e6, spread: Float = tan(.pi * 25 / 180)  // half the height of the view, one unit away
 
     var eye: SIMD3<Float> { target - forward * distance }
     var forward: SIMD3<Float> { SIMD3(cos(turn) * cos(tilt), sin(turn) * cos(tilt), -sin(tilt)) }
@@ -48,15 +48,19 @@ struct Camera {
         return simd_float4x4(rows: [SIMD4(r, -dot(r, eye)), SIMD4(u, -dot(u, eye)), SIMD4(f, -dot(f, eye)), SIMD4(0, 0, 0, 1)])
     }
 
-    static let spread = tan(Float(25) * .pi / 180)  // half the height of the view, one unit away
+    mutating func show(_ v: View, aspect: Float) {
+        (turn, tilt, distance) = (atan2(v.ahead.y, v.ahead.x), -asin(min(max(v.ahead.z, -1), 1)), 100)
+        target = v.eye + v.ahead * distance
+        spread = tan(v.spread * .pi / 360) / aspect
+    }
 
     /// Direction through a point on screen, where both axes run from -1 to 1.
     func ray(_ p: SIMD2<Float>, aspect: Float) -> SIMD3<Float> {
-        simd_normalize(forward + right * p.x * aspect * Camera.spread + cross(forward, right) * p.y * Camera.spread)
+        simd_normalize(forward + right * p.x * aspect * spread + cross(forward, right) * p.y * spread)
     }
 
     func projection(_ aspect: Float) -> simd_float4x4 {
-        let near: Float = 16, far: Float = 60000, s = 1 / Camera.spread
+        let near: Float = 16, far: Float = 60000, s = 1 / spread
         let p = simd_float4x4(rows: [SIMD4(s / aspect, 0, 0, 0), SIMD4(0, s, 0, 0),
                                      SIMD4(0, 0, far / (far - near), -near * far / (far - near)), SIMD4(0, 0, 1, 0)])
         return p * Camera.look(eye, forward, right)
@@ -86,6 +90,7 @@ final class Renderer {
     private let lock = NSLock()
     private var keep: [MTLAllocation] = []
     private let placed: UnsafeMutablePointer<Instance>, placedAt: [Int: [Int]]  // everything drawn in the map, and where each object is in it
+    var veiled: Set<Int> = []  // objects left out because they hide a soldier; their shadows stay
     private var hidden: Set<Int> = [], stored: [Int: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>, SIMD4<Float>)] = [:]
 
     init(pack url: URL, shaders: URL) throws {
@@ -292,6 +297,7 @@ final class Renderer {
             let first = next
             for i in d[4]..<d[4] + d[5] {
                 let s = spheres[i], p = SIMD4(s.xyz, 1)
+                if !veiled.isEmpty, veiled.contains(Int(placed[i].object)) { continue }
                 if s.z - s.w > cut || s.w < simd_distance(s.xyz, eye) * 0.0012 { continue }
                 if planes.allSatisfy({ simd_dot($0, p) > -s.w }) { list[next] = UInt32(i); next += 1 }
             }
@@ -458,12 +464,13 @@ final class MapView: NSView {
     private var stage: Stage
     private let hud = Hud()
     private var seed: UInt64
-    private var pointer: SIMD2<Float>?, pressed: NSPoint?, dragged = false, clicked: CFTimeInterval?, goal: SIMD3<Float>?
+    private var pointer: SIMD2<Float>?, pressed: NSPoint?, dragged = false, clicked: CFTimeInterval?, director: Director
     private var held = Set<String>(), tapped: [String] = [], link: CADisplayLink?, last = CACurrentMediaTime()
 
     init(renderer: Renderer, camera: Camera, seed: UInt64, size: NSSize) {
         (self.renderer, self.camera, self.seed) = (renderer, camera, seed)
         stage = Stage(field: renderer.field, script: renderer.rules, seed: seed)
+        director = Director(at: stage.shown[stage.chosen])
         super.init(frame: NSRect(origin: .zero, size: size))
         metal.device = renderer.device; metal.pixelFormat = Renderer.colour
         metal.maximumDrawableCount = Renderer.ahead
@@ -491,7 +498,8 @@ final class MapView: NSView {
     override func keyUp(with event: NSEvent) { if let k = event.characters(byApplyingModifiers: [])?.lowercased() { held.remove(k) } }
     override func resignFirstResponder() -> Bool { held.removeAll(); return true }
     override func scrollWheel(with event: NSEvent) {
-        camera.distance = min(max(camera.distance * exp(-Float(event.scrollingDeltaY) * 0.01), 300), 12000)
+        // A wheel moves in clicks and a trackpad in points.
+        director.zoom(steps: -Float(event.scrollingDeltaY) * (event.hasPreciseScrollingDeltas ? 0.03 : 1))
     }
     override func updateTrackingAreas() {
         trackingAreas.forEach(removeTrackingArea)
@@ -516,28 +524,37 @@ final class MapView: NSView {
         // A hand that shakes a little still means a click.
         if let p = pressed, !dragged, hypot(event.locationInWindow.x - p.x, event.locationInWindow.y - p.y) < 6 { return }
         dragged = true
-        camera.turn += Float(event.deltaX) * 0.006
-        camera.tilt = min(max(camera.tilt + Float(event.deltaY) * 0.006, 0.08), 1.55)
+        director.turn(by: Float(event.deltaX) * 0.35, tilt: Float(event.deltaY) * 0.35)
     }
 
     @objc private func tick() {
         let now = CACurrentMediaTime(), dt = Float(min(now - last, 0.1))
         last = now
         func axis(_ plus: String, _ minus: String) -> Float { (held.contains(plus) ? 1 : 0) - (held.contains(minus) ? 1 : 0) }
-        let ahead = SIMD3<Float>(cos(camera.turn), sin(camera.turn), 0)
-        camera.target += (ahead * axis("w", "s") + camera.right * axis("d", "a")) * dt * camera.distance * 0.7
-        camera.turn += axis("e", "q") * dt * 1.6
-        // Each step is one storey, so roofs can be lifted off.
-        for (key, step) in [("[", Float(-1)), ("]", 1)] where tapped.contains(key) {
-            let level = camera.cut > 2000 ? (step < 0 ? 3 : 99) : Int((camera.cut / 288).rounded()) + Int(step)
-            camera.cut = level > 6 ? 1e6 : Float(max(level, 1)) * 288
+        // The pointer at the edge of the window scrolls too.
+        let edge = window?.isKeyWindow == true ? pointer ?? .zero : .zero, limit: Float = 0.997
+        func push(_ v: Float) -> Float { abs(v) > limit ? (v > 0 ? 1 : -1) : 0 }
+        director.scroll(ahead: min(max(axis("w", "s") + push(edge.y), -1), 1), side: min(max(axis("d", "a") + push(edge.x), -1), 1), dt)
+        for key in tapped {
+            switch key {
+            case "q": director.turn(quarters: 1)
+            case "e": director.turn(quarters: -1)
+            case "t": director.zoom(steps: 1)
+            case "g": director.zoom(steps: -1)
+            case "[": director.storey(-1)
+            case "]": director.storey(1)
+            case "v": director.battleViews.toggle()
+            default: break
+            }
         }
         let scale = window?.backingScaleFactor ?? 1
         let size = CGSize(width: max(bounds.width * scale, 1), height: max(bounds.height * scale, 1))
         if metal.drawableSize != size { metal.drawableSize = size; metal.contentsScale = scale }
         guard let drawable = metal.nextDrawable() else { return }
-        aim()
         stage.advance(dt)
+        camera.show(director.advance(dt, stage), aspect: Float(size.width / size.height))
+        camera.cut = director.cut(stage)
+        aim()
         if let at = clicked, !stage.busy {  // a click just before the playback ends still counts
             clicked = nil
             if now - at < 1 { aim(); stage.click() }
@@ -547,16 +564,13 @@ final class MapView: NSView {
         if tapped.contains("r"), stage.battle.winner != nil {
             seed += 1
             stage = Stage(field: renderer.field, script: renderer.rules, seed: seed)
+            director = Director(at: stage.shown[stage.chosen])
         }
         tapped = early.map { [$0] } ?? []
-        if let focus = stage.takeFocus() { goal = focus }
-        if let goal {  // glide to whoever is acting
-            camera.target += (goal - camera.target) * min(dt * 5, 1)
-            if simd_distance(goal, camera.target) < 4 || !held.isDisjoint(with: ["w", "a", "s", "d"]) { self.goal = nil }
-        }
         hud.screen = stage.screen()
         renderer.hide(stage.broken)
-        renderer.render(to: drawable.texture, camera: camera, figures: stage.figures(), overlay: stage.marks(), drawable: drawable)
+        renderer.veiled = director.inTheWay(View(eye: camera.eye, ahead: camera.forward, spread: 60), stage)
+        renderer.render(to: drawable.texture, camera: camera, figures: stage.figures(), overlay: stage.marks(plan: !director.isClose), drawable: drawable)
     }
 }
 
