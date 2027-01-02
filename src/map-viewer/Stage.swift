@@ -4,23 +4,29 @@ import Foundation
 struct Mark { var corner, along, up, colour: SIMD4<Float> }
 
 final class Stage {
-    static let squadStart = SIMD2<Float>(-384, -2688), enemyStart = SIMD2<Float>(768, 400), speed: Float = 520
+    static let squadStart = SIMD2<Float>(-384, -2688), enemyStart = SIMD2<Float>(768, 400)
     private(set) var battle: Battle
-    private let field: Field
+    private let field: Field, looks: [Look]
     private(set) var chosen = 0, aimed: Int?, hover: Int?
-    private var shown: [Point], standing: [Bool], awake: [Bool]  // as the screen has them, which lags behind the rules
-    private var waiting: [Event] = [], walk: [Point] = [], clock: Float = 0, tracer: (Point, Point, SIMD4<Float>)?
+    private(set) var shown: [Point], standing: [Bool], awake: [Bool], health: [Int]  // as the screen has them, which lags behind the rules
+    private var motions: [Motion]
+    private var waiting: [Event] = [], walk: [Point] = [], clock: Float = 0, pending: Event?
+    private(set) var tracer: (from: Point, to: Point, colour: SIMD4<Float>)?, shooter = 0
     private var way = Reach(), message = ""
     private var focus: Point?  // where the camera should look, when it changes
 
-    struct Rules: Decodable { let squad, enemies: [Kind] }
+    struct Rules: Decodable { let squad, enemies: [Kind], looks: [Look] }
 
     init(field: Field, rules: Rules, seed: UInt64) {
-        self.field = field
+        (self.field, looks) = (field, rules.looks)
         battle = Self.newBattle(field, rules, seed)
         shown = battle.units.map { field.places[$0.at].position }
         standing = battle.units.map(\.alive)
         awake = battle.units.map(\.awake)
+        health = battle.units.map(\.health)
+        // Both sides start out facing each other. Each breathes at its own moment.
+        let way = Self.enemyStart - Self.squadStart, ahead = atan2(way.y, way.x)
+        motions = battle.units.enumerated().map { i, u in Motion(heading: u.side == .squad ? ahead : ahead + .pi, time: Float(i) * 0.37) }
         choose(0)
     }
 
@@ -39,7 +45,7 @@ final class Stage {
     }
 
     func takeFocus() -> Point? { defer { focus = nil }; return focus }
-    var busy: Bool { !waiting.isEmpty || !walk.isEmpty || clock > 0 }
+    var busy: Bool { !waiting.isEmpty || !walk.isEmpty || clock > 0 || pending != nil }
     private var mine: Bool { !busy && battle.winner == nil && battle.turn == .squad }
 
     // MARK: Orders from the player
@@ -57,14 +63,16 @@ final class Stage {
 
     func click() {
         guard mine, let hover else { return }
-        if let u = battle.units.indices.first(where: { standing[$0] && battle.units[$0].at == hover }) {
-            if battle.units[u].side == .squad { choose(u) } else if awake[u] { aim(u) }
+        if let u = battle.units.indices.first(where: { standing[$0] && awake[$0] && battle.units[$0].at == hover }) {
+            if battle.units[u].side == .squad { choose(u) } else { aim(u) }
         } else if battle.move(chosen, to: hover) { ordered() }
     }
 
     private func aim(_ t: Int) {
-        if battle.targets(chosen).contains(t) { aimed = t; message = "" } else { message = "No line of sight." }
+        if battle.targets(chosen).contains(t) { take(t) } else { message = "No line of sight." }
     }
+
+    private func take(_ t: Int) { aimed = t; message = ""; motions[chosen].face(shown[t] - shown[chosen]) }
 
     /// Returns false for keys the battle does not use.
     func press(_ key: String) -> Bool {
@@ -74,7 +82,7 @@ final class Stage {
         case "\t": nextSoldier()
         case "f":
             let seen = battle.targets(chosen)
-            if let next = seen.first(where: { $0 > aimed ?? -1 }) ?? seen.first { aimed = next; message = "" } else { message = "No enemy in sight." }
+            if let next = seen.first(where: { $0 > aimed ?? -1 }) ?? seen.first { take(next) } else { message = "No enemy in sight." }
         case "1":
             if let aimed, battle.shoot(chosen, aimed) { ordered() } else { message = battle.units[chosen].ammo == 0 ? "Out of ammunition. Press 3 to reload." : "Pick an enemy first: click one or press F." }
         case "2": if battle.watch(chosen) { ordered() }
@@ -90,27 +98,35 @@ final class Stage {
     // MARK: Playing events back
 
     func advance(_ dt: Float) {
+        for u in motions.indices { motions[u].advance(dt, look(u)) }
         guard busy else { return }
+        play(dt)
+        guard !busy, battle.winner == nil else { return }
+        // Everything has been shown, so hand control back to the player.
+        if !battle.units[chosen].alive || battle.units[chosen].actions == 0 { nextSoldier() } else { way = battle.reach(chosen) }
+    }
+
+    private func look(_ u: Int) -> Look { looks[battle.units[u].kind.figure] }
+
+    private func play(_ dt: Float) {
         clock = max(clock - dt, 0)
-        if clock == 0 { tracer = nil }
+        if clock == 0 {
+            tracer = nil
+            if let shot = pending { pending = nil; land(shot); return }
+        }
         if !walk.isEmpty, case .walk(let u, _)? = waiting.first {
-            var left = dt * Self.speed
+            var left = dt * look(u).speed  // the run clip's own, so that feet stay where they land
             while left > 0, let next = walk.first {
                 let gap = next - shown[u], far = length(gap)
+                motions[u].face(gap)
                 if far > left { shown[u] += gap / far * left; return }
                 shown[u] = next; left -= far
                 walk.removeFirst()
             }
-            if walk.isEmpty { finish() }
+            if walk.isEmpty { waiting.removeFirst(); motions[u].play(.idle) }
             return
         }
         if clock == 0, let event = waiting.first { start(event) }
-    }
-
-    private func finish() {
-        waiting.removeFirst()
-        guard waiting.isEmpty, clock == 0, battle.winner == nil else { return }
-        if !battle.units[chosen].alive || battle.units[chosen].actions == 0 { nextSoldier() } else { way = battle.reach(chosen) }
     }
 
     private func start(_ event: Event) {
@@ -118,25 +134,36 @@ final class Stage {
         switch event {
         case .walk(let u, let route):
             walk = route.map { field.places[$0].position }
+            motions[u].play(.run)
             if battle.units[u].side == .enemy { focus = walk.last }
             return
-        case .shot(let u, let t, let outcome, let reaction):
-            let way = shown[t] - shown[u], chest = Point(0, 0, Field.chest), lead = reaction ? "Overwatch: " : ""
-            var end = shown[t] + chest
-            switch outcome {
-            case .miss: end += way * 0.4 + Point(0, 0, 40); message = "\(lead)\(name(u)) missed \(name(t))."
-            case .hit(let n): message = "\(lead)\(name(u)) hit \(name(t)) for \(n)."
-            case .critical(let n): message = "\(lead)Critical! \(name(u)) hit \(name(t)) for \(n)."
-            }
-            tracer = (shown[u] + chest, end, outcome == .miss ? SIMD4(1, 1, 1, 0.8) : SIMD4(1, 0.35, 0.1, 1))
-            clock = 0.9
-        case .fell(let u): standing[u] = false; message += " \(name(u)) is down."; clock = 0.6
+        case .shot(let u, let t, _, _):  // the weapon goes off a little way into the clip
+            motions[u].face(shown[t] - shown[u])
+            motions[u].play(.fire)
+            (pending, clock) = (event, look(u).shots.first ?? 0)
+        case .fell(let u): standing[u] = false; motions[u].play(.fall); message += " \(name(u)) is down."; clock = 1
         case .note(let u, let text): message = "\(name(u)): \(text)."; clock = 0.5
         case .noticed(let group): for u in group { awake[u] = true }; focus = shown[group[0]]; message = "You have been spotted."; clock = 1
         case .turn(let side): message = side == .squad ? "Your turn." : "Enemy turn."; clock = 0.5
         case .over(let won): message = won ? "You won. Press R for another battle." : "Your squad is lost. Press R to try again."
         }
-        finish()
+        waiting.removeFirst()
+    }
+
+    /// The moment a shot leaves the barrel.
+    private func land(_ event: Event) {
+        guard case .shot(let u, let t, let outcome, let reaction) = event else { return }
+        let way = shown[t] - shown[u], chest = Point(0, 0, Field.chest), lead = reaction ? "Overwatch: " : ""
+        let muzzle = look(u).muzzle, from = battle.units[u].kind.name, to = battle.units[t].kind.name
+        var end = shown[t] + chest
+        switch outcome {
+        case .miss: end += way * 0.4 + Point(0, 0, 40); message = "\(lead)\(from) missed \(to)."
+        case .hit(let n): health[t] = max(health[t] - n, 0); message = "\(lead)\(from) hit \(to) for \(n)."
+        case .critical(let n): health[t] = max(health[t] - n, 0); message = "\(lead)Critical! \(from) hit \(to) for \(n)."
+        }
+        shooter = u
+        tracer = (shown[u] + Figure.turned(Point(muzzle[0], muzzle[1], muzzle[2]), motions[u].heading), end, outcome == .miss ? SIMD4(1, 1, 1, 0.8) : SIMD4(1, 0.35, 0.1, 1))
+        clock = 0.9
     }
 
     // MARK: Drawing
@@ -158,7 +185,7 @@ final class Stage {
         hover = nil
         guard !busy else { return }
         var best = Float.infinity
-        for u in battle.units.indices where standing[u] {
+        for u in battle.units.indices where standing[u] && awake[u] {
             let middle = shown[u] + Point(0, 0, 64), t = dot(middle - eye, ray), off = eye + ray * t - middle
             if t > 0, t < best, abs(off.z) < 75, length(Point(off.x, off.y, 0)) < 32 { best = t; hover = battle.units[u].at }
         }
@@ -171,7 +198,8 @@ final class Stage {
         }
     }
 
-    func marks() -> [Mark] {
+    /// `plan` adds what helps the player decide: the move tiles, the route and the line of fire.
+    func marks(plan: Bool = true) -> [Mark] {
         var out: [Mark] = []
         func shape(_ middle: Point, _ x: Point, _ y: Point, _ colour: SIMD4<Float>) {
             out.append(Mark(corner: SIMD4(middle - (x + y) / 2, 0), along: SIMD4(x, 0), up: SIMD4(y, 0), colour: colour))
@@ -180,9 +208,9 @@ final class Stage {
             let gap = b - a, side = cross(gap, Point(0, 0, 1)), far = length(side)
             shape((a + b) / 2, gap, far > 0.01 ? side / far * width : Point(width, 0, 0), colour)
         }
-        for u in battle.units.indices where standing[u] && (battle.units[u].side == .squad || awake[u]) { figure(u, shape) }
-        if let tracer { line(tracer.0, tracer.1, 5, tracer.2) }
-        guard mine else { return out }
+        for u in battle.units.indices where standing[u] && awake[u] { badge(u, shape) }
+        if let tracer { line(tracer.from, tracer.to, 4, tracer.colour) }
+        guard mine, plan else { return out }
 
         let lift = Point(0, 0, 3), one = Float(battle.units[chosen].kind.mobility)
         for (i, cost) in way.cost {
@@ -201,18 +229,20 @@ final class Stage {
         return out
     }
 
-    /// A plain figure until real soldiers are loaded: a box with a health bar over it.
-    private func figure(_ u: Int, _ shape: (Point, Point, Point, SIMD4<Float>) -> Void) {
-        let unit = battle.units[u], wide: Float = 36, tall: Float = unit.hunkered ? 84 : 124, base = shown[u] + Point(0, 0, 2)
-        let tint = unit.side == .squad ? Point(0.2, 0.55, 1) : Point(0.95, 0.2, 0.15)
-        for (i, out) in Field.sides.enumerated() {
-            shape(base + out * wide / 2 + Point(0, 0, tall / 2), Point(-out.y, out.x, 0) * wide, Point(0, 0, tall), SIMD4(tint * (0.5 + Float(i % 2) * 0.25), 1))
-        }
-        shape(base + Point(0, 0, tall), Point(wide, 0, 0), Point(0, wide, 0), SIMD4(tint, 1))
-        if u == chosen, unit.side == .squad { shape(base + Point(0, 0, 3), Point(70, 0, 0), Point(0, 70, 0), SIMD4(1, 1, 1, 0.6)) }
+    /// The soldiers that the player knows about, the fallen ones too.
+    func figures() -> [Figure] {
+        battle.units.indices.filter { awake[$0] }.map { Figure(look: battle.units[$0].kind.figure, at: shown[$0], motion: motions[$0]) }
+    }
+
+    func motion(_ u: Int) -> Motion { motions[u] }
+
+    /// The square under the chosen soldier, and the health bar over every head.
+    private func badge(_ u: Int, _ shape: (Point, Point, Point, SIMD4<Float>) -> Void) {
+        let unit = battle.units[u], tint = unit.side == .squad ? Point(0.2, 0.55, 1) : Point(0.95, 0.2, 0.15)
+        if u == chosen, unit.side == .squad { shape(shown[u] + Point(0, 0, 2), Point(70, 0, 0), Point(0, 70, 0), SIMD4(1, 1, 1, 0.35)) }
         for k in 0..<unit.kind.health {
             let x = (Float(k) - Float(unit.kind.health - 1) / 2) * 11
-            shape(base + Point(x, 0, tall + 22), Point(8, 0, 0), Point(0, 0, 8), k < unit.health ? SIMD4(tint, 1) : SIMD4(0.1, 0.1, 0.1, 0.8))
+            shape(shown[u] + Point(x, 0, 136), Point(8, 0, 0), Point(0, 0, 8), k < health[u] ? SIMD4(tint, 1) : SIMD4(0.1, 0.1, 0.1, 0.8))
         }
     }
 }

@@ -1,12 +1,14 @@
 """Builds one Gatecrasher map from the installed game's files and writes it as a single pack file.
 
-usage: pack.py GAME_FOLDER DECODER OUTPUT [--texture-limit 1024]
+usage: pack.py GAME_FOLDER DECODER OUTPUT [--texture-limit 4096]
 
 The pack contains game art. Keep it on your own machine.
 """
 import argparse, collections, json, pathlib, re, struct
 import numpy as np
+import figures
 import tiles
+from recipes import SKIP, recipe
 from scene import ACTOR, Library, instances, matrix, material, mesh, texture
 from upk import Decoder
 
@@ -16,11 +18,9 @@ PARCELS = {"XComParcel_9": "md_monument_01", "XComParcel_10": "md_clothingstore_
            "XComParcel_11": "md_restaurant_01", "XComParcel_4": "md_fastfood_01",
            "XComParcel_1": "sm_coffeeshop_01"}
 AREA = (-3072, -3072), (72, 72)  # the plot's playable square: corner, and size in tiles
-FORMATS = {"PF_DXT1": 8, "PF_DXT3": 16, "PF_DXT5": 16, "PF_BC5": 16}
-COLOUR = ("Diffuse", "Mid_Diffuse", "Top_Diffuse", "Bottom_Diffuse", "DiffuseMap", "Texture", "TextureSign", "Texture_Array",
-          "DONOTCHANGE")
-NORMAL = ("Normal", "Mid_Normal", "Top_Normal", "Bottom_Normal", "NormalMap")
-SKIP = ("M_DecalLight", "M_Master_Lightbeam")  # additive light cards, not surfaces
+# Pixels along one side of a block, and bytes in a block.
+FORMATS = {"PF_DXT1": (4, 8), "PF_DXT3": (4, 16), "PF_DXT5": (4, 16), "PF_BC4": (4, 8), "PF_BC5": (4, 16), "PF_A8R8G8B8": (1, 4)}
+INSTANCE = [("world", "<f4", (4, 4)), ("material", "<u4"), ("paint", "<u4"), ("painted", "<u4"), ("pad", "<u4")]
 
 
 def text(v, name):
@@ -41,9 +41,11 @@ def edge_pieces(config):
     return out
 
 
-# (template, weapon, name on screen, how many)
-SQUAD = [("Soldier", "ASSAULTRIFLE_CONVENTIONAL", "Rookie", 4)]
-ENEMIES = [("AdvTrooperM1", "ADVTROOPERM1", "Trooper", 2), ("AdvCaptainM1", "ADVCAPTAINM1", "Officer", 1)]
+# (character, name on screen, how many, damage setting, clip setting, range table or None for a flat one)
+SQUAD = [("Soldier", "Rookie", 4, "AssaultRifle_Conventional_BaseDamage", "AssaultRifle_Conventional_iClipSize", "MEDIUM_CONVENTIONAL_RANGE")]
+ENEMIES = [("AdvTrooperM1", "Trooper", 2, "AdvTrooperM1_Wpn_BaseDamage", "AssaultRifle_Magnetic_iClipSize", None),
+           ("AdvCaptainM1", "Officer", 1, "AdvCaptainM1_Wpn_BaseDamage", "AssaultRifle_Magnetic_iClipSize", None)]
+DIFFICULTY = 1  # Veteran, which the settings call Normal
 
 
 def rules(config):
@@ -57,21 +59,25 @@ def rules(config):
             raise ValueError(f"no weapon setting {name}")
         return m[1]
 
-    def kind(template, gun, label):
-        part = re.search(rf"^\[{template} X2CharacterTemplate\](.*?)(?=^\[|\Z)", stats, re.M | re.S | re.I)
-        if not part:
+    def numbers(section):
+        part = re.search(rf"^\[{section} X2CharacterTemplate\](.*?)(?=^\[|\Z)", stats, re.M | re.S | re.I)
+        return {k.lower(): float(v) for k, v in re.findall(r"^CharacterBaseStats\[eStat_(\w+)\]\s*=\s*(-?[\d.]+)", part[1], re.M | re.I)} if part else {}
+
+    def kind(template, label, damage, clip, table):
+        s = numbers(template) | numbers(f"{template}_Diff_{DIFFICULTY}")
+        if not s:
             raise ValueError(f"no character {template}")
-        s = {k.lower(): float(v) for k, v in re.findall(r"CharacterBaseStats\[eStat_(\w+)\]\s*=\s*(-?[\d.]+)", part[1], re.I)}
-        hurt = weapon(f"{gun}_BASEDAMAGE" if "_" in gun else f"{gun}_WPN_BASEDAMAGE")
-        d = {k.lower(): int(v) for k, v in re.findall(r"(Damage|Spread|Crit)\s*=\s*(\d+)", hurt)}
-        soldier = "_" in gun
-        reach = sorted((int(i), int(v)) for i, v in re.findall(r"^MIDSHORT_CONVENTIONAL_RANGE\[(\d+)\]\s*=\s*(-?\d+)", weapons, re.M)) if soldier else []
+        d = {k.lower(): int(v) for k, v in re.findall(r"(Damage|Spread|PlusOne|Crit)\s*=\s*(\d+)", weapon(damage))}
+        reach = sorted((int(i), int(v)) for i, v in re.findall(rf"^{table}\[(\d+)\]\s*=\s*(-?\d+)", weapons, re.M)) if table else []
+        if table and not reach:
+            raise ValueError(f"no range table {table}")
+        # PlusOne is the percent chance of one more point. The units here have 0 or 50, and 50 with no spread is an even choice of two.
         return {"name": label, "health": int(s["hp"]), "aim": int(s["offense"]), "defence": int(s.get("defense", 0)),
-                "mobility": int(s["mobility"]), "damage": [d["damage"] - d.get("spread", 0), d["damage"] + d.get("spread", 0)],
-                "critical": d.get("crit", 0), "clip": int(weapon(f"{gun}_ICLIPSIZE")) if soldier else 3, "range": [v for _, v in reach]}
+                "mobility": int(s["mobility"]), "damage": [d["damage"] - d["spread"], d["damage"] + d["spread"] + (d["plusone"] >= 50)],
+                "critical": d["crit"], "flank": int(s["flankingcritchance"]), "figure": list(figures.LOOKS).index(template), "clip": int(weapon(clip)), "range": [v for _, v in reach]}
 
     def group(rows):
-        return [kind(t, g, f"{label} {i + 1}" if n > 1 else label) for t, g, label, n in rows for i in range(n)]
+        return [kind(t, f"{label} {i + 1}" if n > 1 else label, *rest) for t, label, n, *rest in rows for i in range(n)]
     return {"squad": group(SQUAD), "enemies": group(ENEMIES)}
 
 
@@ -108,10 +114,6 @@ class Writer:
         return start
 
 
-def first(d, names):
-    return next((d[n] for n in names if n in d), None)
-
-
 def door(cls, mesh):
     """Doors that soldiers open. They are drawn closed but do not block the way."""
     return cls == "XComInteractiveLevelActor" and mesh.startswith("doors.")
@@ -127,7 +129,7 @@ def inside(corners):
 def main():
     a = argparse.ArgumentParser(description=__doc__)
     a.add_argument("game", type=pathlib.Path), a.add_argument("decoder"), a.add_argument("output")
-    a.add_argument("--texture-limit", type=int, default=1024)
+    a.add_argument("--texture-limit", type=int, default=4096)
     a = a.parse_args()
     lib = Library(a.game / "cookedpcconsole", Decoder(a.decoder))
     stats, problems = collections.Counter(), collections.Counter()
@@ -138,8 +140,8 @@ def main():
 
     out = Writer(a.output)
     out.add(b"\0" * 32)
-    textures, materials, meshes = [], [], {}
-    texture_at, material_at, draws = {}, {}, collections.defaultdict(list)
+    textures, materials, meshes, counts = [], [], {}, {}
+    texture_at, material_at, draws, lacking = {}, {}, collections.defaultdict(list), collections.Counter()
     vertices, indices, nv, ni = [], [], 0, 0
 
     def add_texture(ref):
@@ -153,13 +155,13 @@ def main():
                 problems[f"{t[0].cls(t[1])} used as a texture"] += 1
                 return -1
             fmt, srgb, mips = texture(lib, *t, a.texture_limit)
-            size = FORMATS.get(fmt)
+            side, size = FORMATS.get(fmt, (0, 0))
             if not size or not mips:
                 problems[f"texture format {fmt or 'unset'}"] += 1
                 return -1
             rows = []
             for w, h, data in mips:
-                n = (w + 3) // 4 * ((h + 3) // 4) * size
+                n = -(-w // side) * -(-h // side) * size
                 if len(data) < n:
                     raise ValueError(f"short texture level in {key}")
                 rows.append([w, h, out.add(data[:n]), n])
@@ -175,23 +177,18 @@ def main():
         key = lib.key(*t)
         if key not in material_at:
             m = material(lib, *t)
-            tile = m["scalars"].get("TileUV", 1)
             material_at[key] = -1
-            if not any(s in m["base"] for s in SKIP):
+            if not any(x in m["base"] for x in SKIP):
+                values, without = recipe(m, add_texture)
+                base = m["base"].split(".")[-1]
+                lacking.update((base, x) for x in without)
                 material_at[key] = len(materials)
-                materials.append({
-                    "name": key, "base": m["base"], "blend": m.get("blend", "BLEND_Opaque"), "twosided": m["twosided"],
-                    "diffuse": add_texture(first(m["textures"], COLOUR)),
-                    "normal": add_texture(first(m["textures"], NORMAL)),
-                    "masks": add_texture(m["textures"].get("Masks")),
-                    "specular": add_texture(m["textures"].get("SpecularMap")),
-                    "tile": [m["scalars"].get("TileU", 1) * tile, m["scalars"].get("TileV", 1) * tile],
-                    "scalars": m["scalars"], "vectors": m["vectors"]})
+                materials.append({"name": key, "base": base, **values})
         return material_at[key]
 
-    placed, solid = 0, []
+    placed, solid, paints, painted = 0, [], [], 0
     for name, at in levels:
-        for ref, over, world, cls in instances(lib, lib.package(name), stats):
+        for ref, over, world, cls, paint in instances(lib, lib.package(name), stats):
             t = lib.resolve(*ref)
             if not t:
                 problems["mesh not found"] += 1
@@ -201,16 +198,33 @@ def main():
                 v, i, sections = mesh(*t)
                 meshes[key] = (nv, ni, sections, t[0], v["pos"][i].reshape(-1, 3))
                 vertices.append(v.tobytes()), indices.append(i.astype("<u4").tobytes())
-                nv, ni = nv + len(v), ni + len(i)
+                nv, ni, counts[key] = nv + len(v), ni + len(i), len(v)
             base, start, sections, owner, corners = meshes[key]
             placed += 1
-            m = (world @ at).astype("<f4")
+            one = np.zeros(1, INSTANCE)
+            one["world"] = m = (world @ at).astype("<f4")
+            if paint is not None and len(paint) != counts[key]:
+                problems["painted colours that do not fit the mesh"] += 1
+            elif paint is not None:  # the shader adds the vertex number, which already includes `base`
+                one["paint"], one["painted"] = (painted - base) % 2 ** 32, 1
+                paints.append(paint.tobytes())
+                painted += len(paint)
             for s, (mat, lo, tris, _) in enumerate(sections):
                 k = add_material(over[s] if s < len(over) and over[s] else (owner, mat))
                 if k >= 0 and tris:
-                    draws[k, start + lo, tris * 3, base].append(m)
-                    if "Vegetations" not in materials[k]["base"] and not door(cls, key):  # soldiers walk through plants
+                    one["material"] = k
+                    draws[k, start + lo, tris * 3, base].append(one.tobytes())
+                    if materials[k]["base"] != "Vegetations_VO" and not door(cls, key):  # soldiers walk through plants
                         solid.append(inside(corners[lo:lo + tris * 3] @ m[:3, :3] + m[3, :3]))
+
+    looks, people, corners = [], [0, 0], ([], [])
+    for name, look in figures.LOOKS.items():
+        v, i, bones, facts = figures.figure(lib, look, add_material)
+        facts["draws"] = [[k, lo + people[1], n] for k, lo, n in facts["draws"]]
+        looks.append({"name": name, "bones": [out.add(bones.tobytes()), len(bones), bones.shape[1]], **facts})
+        corners[0].append(v.tobytes()), corners[1].append((i + people[0]).tobytes())
+        print(f"{name}: {len(v):,} corners, {len(i) // 3:,} triangles, {bones.shape[1]} bones, {len(bones)} frames")
+        people = [people[0] + len(v), people[1] + len(i)]
 
     solid = np.concatenate(solid)
     at, z, cover, step = tiles.build(solid.astype(float), *AREA)
@@ -221,21 +235,26 @@ def main():
     rows, blob, n = [], [], 0
     for (k, lo, count, base), ms in sorted(draws.items(), key=lambda d: d[0]):
         rows.append([k, lo, count, base, n, len(ms)])
-        blob += [m.tobytes() for m in ms]
+        blob += ms
         n += len(ms)
     head = {"levels": [[name, at.round(4).tolist()] for name, at in levels],
             "vertices": [out.add(b"".join(vertices)), nv], "indices": [out.add(b"".join(indices)), ni],
             "instances": [out.add(b"".join(blob)), n], "places": [out.add(places.tobytes()), len(places)],
-            "triangles": [out.add(solid.astype("<f4").tobytes()), len(solid)], "rules": rules(a.game / "config"),
+            "paint": [out.add(b"".join(paints)), painted],
+            "triangles": [out.add(solid.astype("<f4").tobytes()), len(solid)], "rules": {**rules(a.game / "config"), "looks": looks},
+            "figures": [out.add(b"".join(corners[0])), out.add(b"".join(corners[1])), people[1]],
             "textures": textures, "materials": materials, "draws": rows}
     text_at = out.add(json.dumps(head).encode())
     length = out.at - text_at
     out.f.seek(0)
-    out.f.write(struct.pack("<8sQQ", b"GCPACK1\0", text_at, length))
+    out.f.write(struct.pack("<8sQQ", b"GCPACK3\0", text_at, length))
     out.f.close()
     print(f"{len(levels)} levels, {placed} placed meshes, {len(meshes)} unique, "
           f"{sum(r[2] * r[5] for r in rows) // 3:,} triangles, {len(materials)} materials, {len(textures)} textures, {out.at / 1e6:.0f} MB")
     print(f"{len(places):,} standing places, {(cover.max(1) == 1).sum():,} with half cover at best, {(cover == 2).any(1).sum():,} with full cover")
+    bases = collections.Counter(m["base"] for m in materials)
+    print(f"{len(paints)} objects with their own paint. Materials by base:", dict(bases.most_common()))
+    print("materials without something they need:", {" / ".join(k): v for k, v in lacking.items()} or "none")
     print("left out:", {" / ".join(k): v for k, v in stats.most_common() if k[2] != "drawn"})
     print("problems:", dict(problems), sorted(lib.missing)[:20])
 

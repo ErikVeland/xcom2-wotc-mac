@@ -8,6 +8,8 @@ struct Kind: Decodable {
     let health, aim, defence, mobility: Int
     let damage: [Int]       // lowest and highest
     let critical, clip: Int
+    let flank: Int          // percent chance of a critical hit on a target without cover
+    let figure: Int         // which soldier to draw
     let range: [Int]        // change in aim at each distance in tiles
 }
 
@@ -60,13 +62,17 @@ final class Battle {
     func living(_ side: Side) -> [Int] { units.indices.filter { units[$0].side == side && units[$0].alive } }
     private func foes(of u: Int) -> [Int] { living(units[u].side == .squad ? .enemy : .squad) }
     private func taken(except u: Int) -> Set<Int> { Set(units.indices.filter { $0 != u && units[$0].alive }.map { units[$0].at }) }
+    /// Tiles the unit cannot plan to use. The squad does not know about enemies it has not met, so those look free.
+    private func known(to u: Int) -> Set<Int> {
+        units[u].side == .enemy ? taken(except: u) : Set(units.indices.filter { $0 != u && units[$0].alive && units[$0].awake }.map { units[$0].at })
+    }
     private func ready(_ u: Int) -> Bool { winner == nil && units[u].alive && units[u].side == turn && units[u].actions > 0 }
 
     // MARK: Looking ahead
 
     func reach(_ u: Int) -> Reach {
         guard ready(u) else { return Reach() }
-        return field.reach(from: units[u].at, limit: Float(units[u].kind.mobility * units[u].actions), blocked: taken(except: u))
+        return field.reach(from: units[u].at, limit: Float(units[u].kind.mobility * units[u].actions), blocked: known(to: u))
     }
 
     func targets(_ u: Int) -> [Int] { foes(of: u).filter { field.sees(units[u].at, units[$0].at, within: Self.sight) } }
@@ -79,7 +85,7 @@ final class Battle {
         if field.places[at].position.z - field.places[b.at].position.z > 150 { hit += 20 }
         if b.hunkered, cover > 0 { hit -= 30 }
         if reaction { hit = hit * 7 / 10 }
-        return Odds(hit: min(max(hit, 0), 100), critical: reaction || b.hunkered || cover > 0 ? 0 : 40, cover: cover, flanked: cover == 0)
+        return Odds(hit: min(max(hit, 0), 100), critical: reaction || b.hunkered || cover > 0 ? 0 : a.kind.flank, cover: cover, flanked: cover == 0)
     }
 
     // MARK: Orders. Each returns false, and changes nothing, when it is not allowed.
@@ -142,6 +148,11 @@ final class Battle {
     private func walk(_ u: Int, _ route: [Int]) {
         var done = [units[u].at]
         for next in route.dropFirst() {
+            if taken(except: u).contains(next) {  // someone unseen, or who ran there just now, so stop short
+                if done.count > 1 { events.append(.walk(u, done)) }
+                if units[u].side == .squad { notice(always: units.contains { $0.at == next && !$0.awake }) }
+                return
+            }
             units[u].at = next
             done.append(next)
             let watchers = foes(of: u).filter { units[$0].watching && field.sees(units[$0].at, next, within: Self.sight) }

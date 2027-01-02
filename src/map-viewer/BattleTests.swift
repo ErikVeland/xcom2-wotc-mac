@@ -7,7 +7,8 @@ private func check(_ ok: Bool, _ text: String, line: Int = #line) {
 }
 
 /// A flat square with free-standing walls. Each wall sits between a tile and the next one in x.
-private func arena(_ size: Int, walls: [(x: Int, y: Int, height: Float)] = []) -> Field {
+/// `gap` is a tile that can be left towards x in spite of a wall, and `extra` adds triangles that only block sight.
+private func arena(_ size: Int, walls: [(x: Int, y: Int, height: Float)] = [], gap: Int? = nil, extra: [Point] = []) -> Field {
     let t = Field.tile
     var places: [Place] = [], triangles: [Point] = []
     for x in 0..<size { for y in 0..<size {
@@ -19,18 +20,18 @@ private func arena(_ size: Int, walls: [(x: Int, y: Int, height: Float)] = []) -
         let x = Float(w.x + 1) * t, a = Point(x, Float(w.y) * t, 0), b = Point(x, Float(w.y + 1) * t, 0), up = Point(0, 0, w.height)
         triangles += [a, b, b + up, a, b + up, a + up]
         let i = w.x * size + w.y, j = i + size, kind = w.height > 100 ? 2 : 1
-        places[i].step[0] = -1; places[j].step[2] = -1
+        if i != gap { places[i].step[0] = -1; places[j].step[2] = -1 }
         places[i].cover[0] = kind; places[j].cover[2] = kind
     }
-    return Field(places: places, triangles: triangles)
+    return Field(places: places, triangles: triangles + extra)
 }
-private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: [Int] = [3, 5]) -> Kind {
-    Kind(name: name, health: health, aim: aim, defence: 0, mobility: 12, damage: damage, critical: 2, clip: 3, range: [])
+private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: [Int] = [3, 5], flank: Int = 40) -> Kind {
+    Kind(name: name, health: health, aim: aim, defence: 0, mobility: 12, damage: damage, critical: 2, clip: 3, flank: flank, figure: 0, range: [])
 }
 
 @main enum Tests {
     static func main() {
-        sight(); paths(); odds(); orders(); reactions(); wholeBattles()
+        sight(); paths(); odds(); orders(); reactions(); unseen(); wholeBattles()
         print(failures == 0 ? "All battle checks passed." : "\(failures) checks failed.")
         exit(failures == 0 ? 0 : 1)
     }
@@ -64,6 +65,8 @@ private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: [Int] 
         check(b.odds(0, on: 2).hit == 25, "full cover takes 40")
         check(b.odds(0, on: 3) == Odds(hit: 65, critical: 40, cover: 0, flanked: true), "no cover means a flank")
         check(b.odds(0, on: 1, from: 11 * 12 + 5).flanked, "cover only helps on its own side")
+        let c = Battle(field: f, squad: [(kind("A", flank: 33), 2 * 12 + 5)], enemies: [(kind("D"), 9 * 12 + 2)], seed: 1)
+        check(c.odds(0, on: 1).critical == 33, "the chance of a critical hit on a flank belongs to the shooter")
     }
 
     static func orders() {
@@ -97,6 +100,36 @@ private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: [Int] 
         let shots = b.takeEvents().filter { if case .shot(0, 1, _, reaction: true) = $0 { true } else { false } }
         check(shots.count <= 1, "overwatch fires once at most")
         check(b.units[1].alive || shots.isEmpty, "a sure reaction shot fells its target")
+    }
+
+    /// An enemy that nobody has seen must not show up as a hole in the tiles, and must not be walked through.
+    static func unseen() {
+        // A closed box of tall walls hides the enemy. Only its far side, at y = 8, is open to walk in.
+        let n = 17, f = arena(n, walls: (0..<n).map { (x: 7, y: $0, height: Float(200)) }.filter { $0.y != 8 })
+        func start() -> Battle { Battle(field: f, squad: [(kind("A"), 2)], enemies: [(kind("B"), 8 * n + 8)], seed: 4) }
+        for goal in [8 * n + 8, 9 * n + 8] {  // onto the enemy, and past it
+            let b = start()
+            check(!b.units[1].awake && b.reach(0).cost[goal] != nil, "the tile of an unseen enemy looks free")
+            check(b.move(0, to: goal), "and can be ordered")
+            check(b.units[1].awake, "the walk finds the enemy")
+            let steps = b.takeEvents().compactMap { if case .walk(0, let way) = $0 { way } else { nil } }.flatMap { $0 }
+            check(!steps.isEmpty && b.units[0].at == steps.last!, "the walk ends where it stopped")
+            check(b.units[0].at != b.units[1].at, "two units never share a tile")
+        }
+        // In the dark, where sight never helps, only the bump itself can wake the group.
+        let dark = arena(n, walls: (0..<n).map { (x: 7, y: $0, height: Float(200)) }, gap: 7 * n + 8, extra: lid(8 * n + 8))
+        let b = Battle(field: dark, squad: [(kind("A"), 2 * n + 8)], enemies: [(kind("B"), 8 * n + 8)], seed: 5)
+        check(b.targets(0).isEmpty && b.targets(1).isEmpty, "neither sees the other")
+        check(b.move(0, to: 8 * n + 8), "the hidden tile can be ordered")
+        check(b.units[0].at == 7 * n + 8, "the walker stops on the last free tile")
+        check(b.units[1].awake && b.takeEvents().contains(.noticed([1])), "the bump wakes the group")
+    }
+
+    /// Four tall walls around one tile.
+    private static func lid(_ i: Int) -> [Point] {
+        let p = Point(Float(i / 17) * 96, Float(i % 17) * 96, 0), up = Point(0, 0, 200)
+        let c = [p, p + Point(96, 0, 0), p + Point(96, 96, 0), p + Point(0, 96, 0)]
+        return (0..<4).flatMap { k in let a = c[k], b = c[(k + 1) % 4]; return [a, b, b + up, a, b + up, a + up] }
     }
 
     /// Both sides play themselves for many seeds. The rules must hold at every step, and every battle must end.

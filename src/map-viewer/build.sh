@@ -7,4 +7,4 @@ if [ "${1:-}" = test ]; then
     $swift -parse-as-library Field.swift Battle.swift BattleTests.swift -o battle-tests
     exec ./battle-tests
 fi
-$swift main.swift Field.swift Battle.swift Stage.swift -o viewer
+$swift main.swift Field.swift Battle.swift Stage.swift Figures.swift Autoplay.swift Moments.swift -o viewer

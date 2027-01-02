@@ -153,7 +153,7 @@ def mesh(p, r):
     raw = np.frombuffer(b, "u1", stride * n, attr).reshape(n, stride)
     v["tx"], v["tz"] = raw[:, :4], raw[:, 4:8]
     v["uv"] = raw[:, 8:16].copy().view("<f4") if full else raw[:, 8:12].copy().view("<f2")
-    v["colour"] = np.frombuffer(b, "u1", 4 * n, colour).reshape(n, 4) if colour else 255
+    v["colour"] = np.frombuffer(b, "u1", 4 * n, colour).reshape(n, 4)[:, [2, 1, 0, 3]] if colour else 255  # stored blue first
     width = struct.unpack_from("<I", b, idx - 8)[0]
     i = np.frombuffer(b, {2: "<u2", 4: "<u4"}[width], ni, idx)
     if ni and i.max() >= n:
@@ -192,29 +192,72 @@ def texture(lib, p, r, limit):
     return fmt, srgb, out
 
 
+def switches(p, r, known):
+    """Read the static switches that an instance keeps after its tagged properties."""
+    at, out = p.start(r)[2], {}
+    end = p.exports[r].offset + p.exports[r].size - 32
+    while at <= end:  # records are: name, value, overridden, 16-byte id
+        name, number, value, own = struct.unpack_from("<4i", p.b, at)
+        if 0 < name < len(p.names) and p.names[name] in known and number == 0 and value in (0, 1) and own in (0, 1):
+            out[p.names[name]] = value
+            at += 32
+        else:
+            at += 1
+    return out
+
+
 def material(lib, p, r):
-    """Collect a material's parameters, nearest instance first."""
+    """Collect a material's parameters and switches: nearest instance first, then the base material's defaults."""
     out = {"textures": {}, "scalars": {}, "vectors": {}, "base": None}
-    at = lib.resolve(p, r)
+    at, chain = lib.resolve(p, r), []
     while at:
         q, e = at
+        chain.append(at)
         v = {t.name: t for t in q.start(e)[1]}
         for field, k in (("TextureParameterValues", "textures"), ("ScalarParameterValues", "scalars"),
                          ("VectorParameterValues", "vectors")):
             for row in structs(q, v[field]) if field in v else ():
                 name, x = q.fname(row["ParameterName"].data[0]), row.get("ParameterValue")
-                if x and name not in out[k]:
+                if x and name not in out[k] and (k != "textures" or q.i32(x)):
                     out[k][name] = (q, q.i32(x)) if k == "textures" else q.f32(x, 1 if k == "scalars" else 4)
-        out["base"] = q.full(e)
         if "BlendMode" in v:
             out.setdefault("blend", q.fname(v["BlendMode"].data[0]))
-        out["twosided"] = out.get("twosided", False) or ("TwoSided" in v and q.b[v["TwoSided"].data[0]] != 0)
+        out["base"] = q.full(e)
         at = lib.resolve(q, q.i32(v["Parent"])) if "Parent" in v else None
+    known = {}
+    for x in range(1, len(q.exports)) if chain else ():
+        if q.exports[x].outer != e or "ParameterName" not in (v := lib.values(q, x)):
+            continue
+        name, cls = v["ParameterName"][0].fname(v["ParameterName"][1].data[0]), q.cls(x)
+        value = v.get("DefaultValue")
+        if "StaticSwitch" in cls or "StaticBool" in cls:
+            known[name] = lib.flag(v, "DefaultValue")
+        elif "Texture" in v:
+            out["textures"].setdefault(name, lib.ref(v, "Texture"))
+        elif "Scalar" in cls:
+            out["scalars"].setdefault(name, value[0].f32(value[1], 1) if value else 0.0)
+        elif "Vector" in cls:
+            out["vectors"].setdefault(name, value[0].f32(value[1], 4) if value else (0.0,) * 4)
+    own = next((s for s in (switches(*c, known) for c in chain[:-1]) if s), {})
+    out["on"] = {name for name, value in {**known, **own}.items() if value}
     return out
 
 
+def painted(p, r):
+    """Read the vertex colours that one placed component has in place of its mesh's own, or None."""
+    at = p.start(r)[2]
+    if at + 33 > p.exports[r].offset + p.exports[r].size:
+        return None
+    # one level, no shadow maps, shadow buffers or light map, then a colour buffer
+    *head, has = struct.unpack_from("<4iB", p.b, at)
+    stride, n, width, again = struct.unpack_from("<4I", p.b, at + 17)
+    if head != [1, 0, 0, 0] or has != 1 or stride != 4 or width != 4 or n != again:
+        return None
+    return np.frombuffer(p.b, "u1", 4 * n, at + 33).reshape(n, 4)[:, [2, 1, 0, 3]]
+
+
 def instances(lib, p, stats):
-    """Yield (mesh reference, overriding materials, world matrix, actor class) for visible actors in a level."""
+    """Yield (mesh reference, overriding materials, world matrix, actor class, own vertex colours) for visible actors in a level."""
     level = p.find("TheWorld.PersistentLevel")[0]
     parts = {}
     for r in range(1, len(p.exports)):
@@ -244,4 +287,4 @@ def instances(lib, p, stats):
             if "Materials" in part:
                 q, t = part["Materials"]
                 over = [(q, x) if x else None for x in q.refs(t)]
-            yield m, over, lib.place(part, PART) @ world, cls
+            yield m, over, lib.place(part, PART) @ world, cls, painted(p, c)
