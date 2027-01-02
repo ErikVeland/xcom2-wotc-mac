@@ -66,14 +66,14 @@ struct Unit {
     var hidden = false                    // the squad starts out concealed
     var alert = Alert.calm, clues: [Clue] = []
     var marked = 0, markReady = 0         // turns left of each
-    var will = 0, calm = 0, shaken = 0    // now, at the start, and the part of the loss that came from meeting enemies
+    var will = 0, calm = 0                // now, and at the start
     var bleeding = 0                      // turns left to live, or 0
     var alive: Bool { health > 0 && bleeding == 0 }  // able to act
 }
 
 /// One thing that changes the chance to hit, or the chance of a critical hit.
 struct Reason: Equatable { let name: String, value: Int, critical: Bool }
-struct Odds: Equatable { var hit = 0, critical = 0, graze = 0, cover = 0; var flanked = false }
+struct Odds: Equatable { var hit = 0, critical = 0, graze = 0, cover = 0; var flanked = false, over = 0 }  // `over` is what the chance has above 100
 /// The explosive that the squad has come to plant.
 struct Charge {
     let at: Point
@@ -122,7 +122,8 @@ final class Battle {
     private var runs: Set<Int> = [], alone: Set<Int> = []              // the last of a group, once it has decided whether to run
     private var met: Set<Int> = []                // groups that the squad has seen
     private var dice: Dice, events: [Event] = [], alarmed: [Int] = [], bumped: Set<Int> = []
-    private var missStreak = 0, hitStreak = 0, posts: Posts, running = false
+    private(set) var streaks = [Side.squad: (misses: 0, hits: 0), .enemy: (misses: 0, hits: 0)]  // since the start of the turn of each side
+    private var posts: Posts, running = false
 
     init(field: Field, numbers: Numbers, minds: Minds, squad: [(Kind, Int)], pods: [[(Kind, Int)]], zones: [Rules.Zone] = [], goal: Point = .zero, charge: Charge? = nil, hidden: Bool = true, seed: UInt64) {
         (self.field, self.numbers, self.minds) = (Field(copying: field), numbers, minds)  // a battle changes its ground
@@ -184,7 +185,7 @@ final class Battle {
     /// `why` takes each thing that changes the chances, for the screen to list.
     func odds(_ u: Int, on t: Int, from place: Int? = nil, reaction: Bool = false, why: ((Reason) -> Void)? = nil) -> Odds {
         let a = units[u], b = units[t], at = place ?? a.at, n = numbers
-        let (cover, angle, side) = field.shelter(at: b.at, from: at), far = Int(field.distance(at, b.at))
+        let (cover, angle, side) = field.shelter(at: b.at, from: at), far = field.tiles(at, b.at)
         let worth = [0, n.halfCover, n.fullCover][cover]
         var hit = 0, critical = 0
         func add(_ name: String, _ value: Int, critical isCritical: Bool = false) {
@@ -196,22 +197,21 @@ final class Battle {
         add("Target's defence", -b.kind.defence)
         add(cover == 2 ? "Full cover" : "Half cover", -worth)
         if !a.kind.range.isEmpty { add("Distance", a.kind.range[min(far, a.kind.range.count - 1)]) }
-        if cover > 0, a.side == .squad, angle < n.angleFar, field.distance(at, b.at) <= n.angleTiles, cover == 2 || !field.extends(b.at, side: side, towards: at) {
+        if cover > 0, a.side == .squad, angle < n.angleFar, Float(far) <= n.angleTiles, cover == 2 || !field.extends(b.at, side: side, towards: at) {
             let close = 1 - min(max((angle - n.angleNear) / (n.angleFar - n.angleNear), 0), 1)
             add("Good angle", Int((Float(worth) * n.angleBonus * close).rounded()))
         }
-        func level(_ p: Int) -> Int { Int((field.places[p].position.z / Self.metre).rounded(.down)) }
-        if level(at) >= level(b.at) + n.height { add("Higher ground", n.heightBonus) }
+        if field.tile(at).z >= field.tile(b.at).z + Float(n.height) { add("Higher ground", n.heightBonus) }
         if b.hunkered { add("Target is hunkered down", -n.hunkerDefence) }
         if b.marked > 0 { add("Target is marked", n.markAim); add("Target is marked", n.markCritical, critical: true) }
         if cover == 0 { add("No cover from here", a.kind.flank, critical: true) }
-        hit = min(max(hit, 0), 100)
         if reaction {
             critical = 0
             if !a.ambush { hit -= Int(Float(hit) * (b.dashed ? n.reactionDash : n.reaction)) }
         }
         let dodge = a.hidden ? 0 : b.kind.dodge + (b.hunkered ? n.hunkerDodge : 0)
-        return Odds(hit: hit, critical: max(critical, 0), graze: hit < 100 ? Int((Float(dodge * hit) / 100).rounded()) : 0, cover: cover, flanked: cover == 0)
+        let over = max(hit - 100, 0); hit = min(max(hit, 0), 100)  // what goes above 100 still counts against reaction fire and the help below
+        return Odds(hit: hit, critical: max(critical, 0), graze: hit < 100 ? Int((Float(dodge) / 100 * Float(hit)).rounded()) : 0, cover: cover, flanked: cover == 0, over: over)
     }
 
     /// Whether a hidden soldier would be found at a place by an enemy in view.
@@ -261,6 +261,7 @@ final class Battle {
         let blows = caught(by: g, at: place).map { Blow(unit: $0, damage: harm(g.harm)) }
         events.append(.thrown(u, place, blows))
         if units[u].hidden { expose(u) }
+        count(units[u].side, hit: true)
         for blow in blows { hurt(blow.unit, blow.damage, by: u) }
         destroy(field.objects(near: field.places[place].position + Point(0, 0, 8), within: g.radius * Self.metre), g.breaks, by: u)
         hear(u, at: place, g.noise)
@@ -311,6 +312,7 @@ final class Battle {
         units[u].actions -= 1
         units[u].markReady = numbers.markCooldown
         units[t].marked = numbers.markTurns
+        count(units[u].side, hit: true)
         events.append(.note(u, "Marked \(units[t].kind.name)"))
         return true
     }
@@ -334,7 +336,7 @@ final class Battle {
 
     private func begin(_ side: Side) {
         turn = side
-        (missStreak, hitStreak) = (0, 0)
+        streaks[side] = (0, 0)
         for u in units.indices {
             units[u].actions = units[u].side == side && units[u].alive ? 2 : 0
             guard units[u].side == side else {
@@ -380,6 +382,11 @@ final class Battle {
         h.damage + (h.spread > 0 ? h.spread - roll(2 * h.spread + 1) : 0) + (h.plusOne > 0 && dice.percent() < h.plusOne ? 1 : 0)
     }
 
+    /// Each side has its own run of hits and misses, and a grenade or a mark counts as a hit.
+    func count(_ side: Side, hit: Bool, fair: Bool = true) {
+        if hit { streaks[side]!.misses = 0; streaks[side]!.hits += 1 } else { if fair { streaks[side]!.misses += 1 }; streaks[side]!.hits = 0 }
+    }
+
     private func fire(_ u: Int, _ t: Int, reaction: Bool) {
         let o = odds(u, on: t, reaction: reaction), kind = units[u].kind, roll = dice.percent()
         units[u].ammo -= 1
@@ -389,15 +396,15 @@ final class Battle {
         if roll < plain { outcome = .hit(0) } else if roll < o.hit - o.graze { outcome = .critical(0) } else if roll < o.hit { outcome = .graze(0) }
         if !reaction {  // the game helps a struggling squad without saying so
             let lost = max(0, numbers.fullSquad - living(.squad).count)
-            var helped = Float(o.hit)
+            var helped = Float(o.hit + o.over)
             if units[u].side == .squad {
                 helped *= numbers.assist
-                if o.hit >= numbers.assistFrom { helped += Float(missStreak * numbers.missStreak + lost * numbers.lostOurs) }
-            } else { helped += Float(hitStreak * numbers.hitStreak + lost * numbers.lostTheirs) }
+                if o.hit >= numbers.assistFrom { helped += Float(streaks[.squad]!.misses * numbers.missStreak + lost * numbers.lostOurs) }
+            } else { helped += Float(streaks[.enemy]!.hits * numbers.hitStreak + lost * numbers.lostTheirs) }
             let limit = min(max(Int(helped), 0), numbers.assistMost)
             if outcome == .miss { if units[u].side == .squad, roll < limit { outcome = .hit(0) } } else if units[u].side == .enemy, roll >= limit { outcome = .miss }
         }
-        if outcome == .miss { if o.hit >= numbers.assistFrom { missStreak += 1 }; hitStreak = 0 } else { missStreak = 0; hitStreak += 1 }
+        count(units[u].side, hit: outcome != .miss, fair: o.hit >= numbers.assistFrom)
         switch outcome {
         case .miss: break
         case .graze: outcome = .graze(Int(Float(harm(kind.harm)) * numbers.graze))
@@ -421,8 +428,8 @@ final class Battle {
         if units[t].side == .squad, damage > 0, !downed {
             if units[t].health == 0 {  // a soldier may bleed out instead of dying at once
                 if dice.percent() <= units[t].will - numbers.bleedHarder { (units[t].health, units[t].bleeding) = (1, numbers.bleedTurns) }
-            } else { _ = shake(t, numbers.willHurt * Float(units[t].health) / Float(units[t].kind.health)) }
-        } else if downed { (units[t].health, units[t].bleeding) = (0, 0) }
+            } else { shake(t, Float(units[t].health) / Float(units[t].kind.health) * numbers.willHurt) }
+        } else if downed, damage > 0 { (units[t].health, units[t].bleeding) = (0, 0) }
         func clue(_ cause: Clue.Cause) -> Clue { Clue(cause: cause, sort: .guess, place: units[u].at, source: u, turn: round) }
         if units[t].alive { tell(t, clue(.hurt)) } else { events.append(units[t].bleeding > 0 ? .bleeds(t) : .fell(t)) }
         if units[t].side == .enemy {
@@ -433,11 +440,10 @@ final class Battle {
         finish()
     }
 
-    /// Lose will. The part after the point is the chance of losing one more.
-    private func shake(_ u: Int, _ loss: Float) -> Int {
-        let lost = min(max(Int(loss) + (Float.random(in: 0..<1, using: &dice) < loss - loss.rounded(.down) ? 1 : 0), 1), units[u].will)
-        units[u].will -= lost
-        return lost
+    /// Lose will. The part after the point is the chance of losing one more. The loss stops at `floor`.
+    func shake(_ u: Int, _ loss: Float, least: Int = 0, floor: Int = 0) {
+        let lost = max(Int(loss) + (Float.random(in: 0..<1, using: &dice) < loss - loss.rounded(.down) ? 1 : 0), least)
+        units[u].will -= max(min(lost, units[u].will - floor), 0)
     }
 
     /// The squad wins when no enemy is left and the charge is planted, in either order.
@@ -539,8 +545,8 @@ final class Battle {
         for pod in Set(now.map { units[$0].pod }).subtracting(met).sorted() {  // meeting a group for the first time costs nerve
             met.insert(pod)
             for s in squad { for _ in living(pod: pod) where Float(dice.percent()) < numbers.willChance * 100 {
-                let most = Int(Float(units[s].calm) * numbers.willMost)
-                if units[s].shaken < most { units[s].shaken += shake(s, Float(units[s].calm) * numbers.willSight) }
+                // Everything that a soldier lost in this mission counts towards the most that a meeting can take.
+                shake(s, Float(units[s].calm) * numbers.willSight, least: 1, floor: max(1, units[s].calm - Int(Float(units[s].calm) * numbers.willMost)))
             } }
         }
     }

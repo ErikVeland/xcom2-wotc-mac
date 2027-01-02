@@ -231,6 +231,11 @@ final class Field {
         })
     }
 
+    /// The tile of a place as the game counts it, 64 units high. Ground that lies a hair below a level belongs to that level.
+    func tile(_ i: Int) -> Point { let p = places[i].position; return Point((p.x / 96).rounded(.down), (p.y / 96).rounded(.down), ((p.z + 1) / 64).rounded(.down)) }
+    /// Whole tiles between two places, as the game counts them for shots.
+    func tiles(_ a: Int, _ b: Int) -> Int { Int(length((tile(a) - tile(b)) * Point(96, 96, 64)) / Self.tile) }
+
     func distance(_ a: Int, _ b: Int) -> Float { length(places[a].position - places[b].position) / Self.tile }
 
     /// The cover a place gives against someone elsewhere: 0 none, 1 half, 2 full. A wall shelters from everyone beyond it.

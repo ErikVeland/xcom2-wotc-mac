@@ -169,6 +169,19 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
         check(!battle(f, [(kind("A"), at(1, 5))], []).hunker(0), "hunkering needs cover")
         let low = battle(f, [(kind("A"), at(9, 5))], [[(post("B"), at(2, 5))]])
         check(low.hunker(0) && low.odds(1, on: 0) == Odds(hit: 15, critical: 0, graze: 8, cover: 1, flanked: false), "hunkering down takes 30 and grazes half of the hits")
+        // Distances count in whole tiles, so a little over eleven is still eleven.
+        check(b.odds(0, on: 4, from: at(8, 3)).hit == 55, "the good angle holds until the twelfth tile")
+        // What goes above 100 is only cut off at the end.
+        let sharp = battle(f, [(kind("A", aim: 130), at(1, 2))], [[(post("B"), at(9, 2))]])
+        check(sharp.odds(0, on: 1).hit == 100 && sharp.odds(0, on: 1, reaction: true).hit == 91, "a reaction shot loses three tenths of the whole chance")
+        // Ground that lies a hair below its level belongs to that level.
+        func raised(_ z: Float) -> Int { battle(Field(places: f.places.indices.map { i in var p = f.places[i]; p.position.z = i == at(1, 2) ? z : -1e-6; return p }, triangles: []), [(kind("A"), at(1, 2))], [[(post("B"), at(9, 2))]]).odds(0, on: 1).hit }
+        check(raised(191.9999) == 85 && raised(192) == 85 && raised(128) == 65, "three levels up is higher ground")
+        // Each side has its own run of hits and misses.
+        b.count(.squad, hit: false); b.count(.squad, hit: false); b.count(.squad, hit: false, fair: false); b.count(.enemy, hit: true)
+        check(b.streaks[.squad]! == (2, 0) && b.streaks[.enemy]! == (0, 1), "an enemy's hit leaves the squad's run alone")
+        b.count(.squad, hit: true)
+        check(b.streaks[.squad]! == (0, 1), "a hit ends a run of misses")
     }
 
     static func orders() {
@@ -362,6 +375,13 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
         var lost = 0
         for seed in 1...100 { let b = start(will: 40, seed: seed); check([38, 40].contains(b.units[0].will), "one enemy costs two points or nothing"); lost += b.units[0].will == 38 ? 1 : 0 }
         check((30...70).contains(lost), "half of them lose nerve")
+        let calm = start(will: 40, mates: 0), will = calm.units[0].will
+        calm.shake(0, 0)
+        check(calm.units[0].will == will, "a wound that costs less than a point can cost nothing")
+        calm.shake(0, 5, least: 1, floor: 36)
+        check(calm.units[0].will == max(will - 5, 36), "a loss stops at its limit")
+        calm.shake(0, 5, least: 1, floor: 39)
+        check(calm.units[0].will == max(will - 5, 36), "and someone below the limit loses nothing, and gains nothing")
     }
 
     static func wholeBattles() {
