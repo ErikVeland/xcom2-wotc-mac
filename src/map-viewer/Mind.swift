@@ -327,8 +327,13 @@ struct Mind {
         if here.range > 0 { here.range *= b.numbers.linger }
         func range(_ w: Worth) -> Float { w.range * (w.near ? t.near : t.far) }
         var top: (Int, Float)?
-        for p in way.cost.keys.sorted() where p != me.at && (t.cover == 0 || b.field.places[p].cover.contains { $0 > 0 }) {
-            let w = worth(p, known, mates)
+        let places = way.cost.keys.sorted().filter { p in p != me.at && (t.cover == 0 || b.field.places[p].cover.contains { $0 > 0 }) }
+        var worths = [Worth](repeating: Worth(), count: places.count)
+        worths.withUnsafeMutableBufferPointer { out in  // lines of sight take the time, so every core helps
+            let (mind, out) = (self, out)
+            DispatchQueue.concurrentPerform(iterations: places.count) { out[$0] = mind.worth(places[$0], known, mates) }
+        }
+        for (p, w) in zip(places, worths) {
             if insight, w.sight < 0 { continue }
             var total = (w.cover - here.cover) * t.cover + (range(w) - range(here)) * t.distance + (w.flank - here.flank) * t.flank
             total += (w.sight - here.sight) * t.sight + (w.few - here.few) * t.fewInSight + (w.friends - here.friends) * t.friends

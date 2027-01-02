@@ -12,6 +12,7 @@ struct Solid {
     private let owner: [Int32]     // the object that each triangle belongs to, or none at all
     private var gone: Set<Int32> = []
     private let low: SIMD2<Float>, wide: Int, deep: Int, first: [Int32], listed: [Int32]
+    private let spans: [SIMD2<Float>]  // the lowest and highest point of each listed triangle, with one unit of slack
 
     /// `low` is a corner of the ground in use, and the grid covers `wide` by `deep` tiles from there.
     init(corners: [Point], owner: [Int32] = [], low: SIMD2<Float>, wide: Int, deep: Int) {
@@ -32,6 +33,7 @@ struct Solid {
         var next = first, listed = [Int32](repeating: 0, count: Int(first.last!))
         for t in 0..<corners.count / 3 { squares(t) { listed[Int(next[$0])] = Int32(t); next[$0] += 1 } }
         (self.corners, self.owner, self.low, self.wide, self.deep, self.first, self.listed) = (corners, owner, low, wide, deep, first, listed)
+        spans = listed.map { let z = corners[Int($0) * 3..<Int($0) * 3 + 3].map(\.z); return SIMD2(z.min()! - 1, z.max()! + 1) }
     }
 
     private func there(_ t: Int) -> Bool { gone.isEmpty || !gone.contains(owner[t]) }
@@ -77,12 +79,16 @@ struct Solid {
         func edge(_ cell: Int, _ sign: Int, _ origin: Float, _ from: Float, _ way: Float) -> Float {
             way == 0 ? .infinity : (origin + Float(cell + (sign > 0 ? 1 : 0)) * Field.tile - from) / way
         }
-        var best: (at: Float, object: Int)?
+        var best: (at: Float, object: Int)?, reached: Float = 0
+        let slack = abs(way.z) * 2 / max(abs(way.x) + abs(way.y), 2)
         for _ in 0...(abs(endX - x) + abs(endY - y)) {
             let leaveX = edge(x, sx, low.x, a.x, way.x), leaveY = edge(y, sy, low.y, a.y, way.y)
             if x >= 0, x < wide, y >= 0, y < deep {
                 let cell = x * deep + y
-                for k in Int(first[cell])..<Int(first[cell + 1]) {
+                // The height of the line in this square passes most triangles by.
+                let enter = min(max(reached, 0), 1), leave = min(leaveX, leaveY, 1), za = a.z + way.z * enter, zb = a.z + way.z * max(leave, enter)
+                let under = min(za, zb) - slack, over = max(za, zb) + slack
+                for k in Int(first[cell])..<Int(first[cell + 1]) where spans[k].x <= over && spans[k].y >= under {
                     let t = Int(listed[k])
                     guard let at = crossing(t, a, way), there(t), at < best?.at ?? .infinity else { continue }
                     best = (at, owner.isEmpty ? -1 : Int(owner[t]))
@@ -91,6 +97,7 @@ struct Solid {
             }
             // A triangle can reach past this square, so a hit only counts once nothing nearer can follow.
             if let best, best.at <= min(leaveX, leaveY) { return best }
+            reached = min(leaveX, leaveY)
             if leaveX < leaveY { x += sx } else { y += sy }
         }
         return best
