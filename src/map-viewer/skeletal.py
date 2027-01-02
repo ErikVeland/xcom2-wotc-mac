@@ -152,5 +152,7 @@ def clip(lib, p, anims, name, bones):
             out[:, at[track], :3] = np.frombuffer(p.b, "<f4", 3 * n, first + lo).reshape(n, 3)
         xyz = turns[:, at[track], :3]  # the fourth part is not stored, and is never positive in this layout
         turns[:, at[track], 3] = -np.sqrt(np.maximum(1 - (xyz * xyz).sum(-1), 0))
+        if at[track] == 0:  # the engine reads the first bone's turn the other way round
+            turns[:, 0, 3] *= -1
     length, rate = ((s[k][0].f32(s[k][1]) if k in s else 1) for k in ("SequenceLength", "RateScale"))
     return turns, moves, length / rate

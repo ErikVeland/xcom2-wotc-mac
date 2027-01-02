@@ -72,6 +72,16 @@ class ClipTest(unittest.TestCase):
         self.assertTrue(np.allclose(turns[:, 1], [[0, 0, 0, -1], [0, 0, HALF, -HALF]]))
         self.assertEqual(moves[:, 2].tolist(), [[5, 0, 0]] * 2)  # no track, so it stays at rest
 
+    def test_the_root_turns_the_other_way(self):
+        # Step out of cover: one tile forward and a quarter turn. Step back in: one tile to the left, and the turn back.
+        # In the game's own clips the two end where they began, and only this sign does that.
+        def step(move, a, b):
+            rows = [[0, 0, 0], move, [0, 0, a], [0, 0, b], [0, 0, 0], [0, 0, 0]]
+            turns, moves, _ = clip(*made(rows, [0, 2, 24, 2, 48, 1, 60, 1, 48, 1, 60, 1], 2), 1, "Walk", ARM)
+            return pose(ARM, turns, moves)[-1, 0]
+        out, back = step([96, 0, 0], 0, -HALF), step([0, -96, 0], 0, HALF)
+        self.assertTrue(np.allclose(back @ out, np.identity(4), atol=1e-4))
+
     def test_what_it_cannot_read_is_refused(self):
         for args in ((self.ROWS, self.AT, 3), (self.ROWS[:3], self.AT, 2), (self.ROWS, self.AT, 2, "ACF_Fixed48NoW")):
             with self.assertRaises(ValueError):
