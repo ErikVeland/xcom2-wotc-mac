@@ -41,6 +41,40 @@ def edge_pieces(config):
     return out
 
 
+# (template, weapon, name on screen, how many)
+SQUAD = [("Soldier", "ASSAULTRIFLE_CONVENTIONAL", "Rookie", 4)]
+ENEMIES = [("AdvTrooperM1", "ADVTROOPERM1", "Trooper", 2), ("AdvCaptainM1", "ADVCAPTAINM1", "Officer", 1)]
+
+
+def rules(config):
+    """Read the units' real numbers from the game's settings."""
+    stats = (config / "defaultgamedata_characterstats.ini").read_text("latin1")
+    weapons = (config / "defaultgamedata_weapondata.ini").read_text("latin1")
+
+    def weapon(name):
+        m = re.search(rf"^[+.]?{name}\s*=\s*(.+)$", weapons, re.M | re.I)
+        if not m:
+            raise ValueError(f"no weapon setting {name}")
+        return m[1]
+
+    def kind(template, gun, label):
+        part = re.search(rf"^\[{template} X2CharacterTemplate\](.*?)(?=^\[|\Z)", stats, re.M | re.S | re.I)
+        if not part:
+            raise ValueError(f"no character {template}")
+        s = {k.lower(): float(v) for k, v in re.findall(r"CharacterBaseStats\[eStat_(\w+)\]\s*=\s*(-?[\d.]+)", part[1], re.I)}
+        hurt = weapon(f"{gun}_BASEDAMAGE" if "_" in gun else f"{gun}_WPN_BASEDAMAGE")
+        d = {k.lower(): int(v) for k, v in re.findall(r"(Damage|Spread|Crit)\s*=\s*(\d+)", hurt)}
+        soldier = "_" in gun
+        reach = sorted((int(i), int(v)) for i, v in re.findall(r"^MIDSHORT_CONVENTIONAL_RANGE\[(\d+)\]\s*=\s*(-?\d+)", weapons, re.M)) if soldier else []
+        return {"name": label, "health": int(s["hp"]), "aim": int(s["offense"]), "defence": int(s.get("defense", 0)),
+                "mobility": int(s["mobility"]), "damage": [d["damage"] - d.get("spread", 0), d["damage"] + d.get("spread", 0)],
+                "critical": d.get("crit", 0), "clip": int(weapon(f"{gun}_ICLIPSIZE")) if soldier else 3, "range": [v for _, v in reach]}
+
+    def group(rows):
+        return [kind(t, g, f"{label} {i + 1}" if n > 1 else label) for t, g, label, n in rows for i in range(n)]
+    return {"squad": group(SQUAD), "enemies": group(ENEMIES)}
+
+
 def layout(lib, config):
     """Return [(level, transform)] for the plot and everything placed in it."""
     p, choices, used = lib.package(PLOT), edge_pieces(config), collections.Counter()
@@ -76,6 +110,11 @@ class Writer:
 
 def first(d, names):
     return next((d[n] for n in names if n in d), None)
+
+
+def door(cls, mesh):
+    """Doors that soldiers open. They are drawn closed but do not block the way."""
+    return cls == "XComInteractiveLevelActor" and mesh.startswith("doors.")
 
 
 def inside(corners):
@@ -152,7 +191,7 @@ def main():
 
     placed, solid = 0, []
     for name, at in levels:
-        for ref, over, world, _ in instances(lib, lib.package(name), stats):
+        for ref, over, world, cls in instances(lib, lib.package(name), stats):
             t = lib.resolve(*ref)
             if not t:
                 problems["mesh not found"] += 1
@@ -170,10 +209,11 @@ def main():
                 k = add_material(over[s] if s < len(over) and over[s] else (owner, mat))
                 if k >= 0 and tris:
                     draws[k, start + lo, tris * 3, base].append(m)
-                    if "Vegetations" not in materials[k]["base"]:  # soldiers walk through plants
+                    if "Vegetations" not in materials[k]["base"] and not door(cls, key):  # soldiers walk through plants
                         solid.append(inside(corners[lo:lo + tris * 3] @ m[:3, :3] + m[3, :3]))
 
-    at, z, cover, step = tiles.build(np.concatenate(solid).astype(float), *AREA)
+    solid = np.concatenate(solid)
+    at, z, cover, step = tiles.build(solid.astype(float), *AREA)
     places = np.zeros(len(at), [("pos", "<f4", 3), ("step", "<i4", 4), ("cover", "u1", 4)])
     places["pos"] = np.c_[np.array(AREA[0]) + (at + 0.5) * tiles.TILE, z]
     places["step"], places["cover"] = step, cover
@@ -186,6 +226,7 @@ def main():
     head = {"levels": [[name, at.round(4).tolist()] for name, at in levels],
             "vertices": [out.add(b"".join(vertices)), nv], "indices": [out.add(b"".join(indices)), ni],
             "instances": [out.add(b"".join(blob)), n], "places": [out.add(places.tobytes()), len(places)],
+            "triangles": [out.add(solid.astype("<f4").tobytes()), len(solid)], "rules": rules(a.game / "config"),
             "textures": textures, "materials": materials, "draws": rows}
     text_at = out.add(json.dumps(head).encode())
     length = out.at - text_at

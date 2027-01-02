@@ -1,6 +1,6 @@
 # Gatecrasher map viewer
 
-Draws the map of XCOM 2's opening mission with Metal 4, straight from your own installed copy of War of the Chosen. It is a test bed for the native port's map loading and drawing. It is not the game: there are no units or rules, only one marker that walks over the map's tiles.
+Draws the map of XCOM 2's opening mission with Metal 4, straight from your own installed copy of War of the Chosen. It is a test bed for the native port's map loading and drawing. You can also fight a small battle on it: four rookies against three ADVENT troops, with simplified rules written for this project. It is not the game.
 
 `pack.py` does what the game does when a mission loads. It reads the plot `Plot_CTY_Gatecrasher_Plaza`, fills each building slot and road piece with a map the game allows there, and writes one pack file. `viewer` draws that file.
 
@@ -12,11 +12,18 @@ You need an Apple silicon Mac with macOS 26, Xcode 26, Python 3.10 with NumPy, a
 python3 pack.py GAME_FOLDER DECOMPRESSOR gatecrasher.pack
 sh build.sh
 ./viewer gatecrasher.pack
+sh build.sh test            # checks the battle rules
 ./viewer gatecrasher.pack --shot picture.png --frames 200   # saves a picture and prints GPU times
 python3 -m unittest test_scene test_tiles
 ```
 
 `GAME_FOLDER` is the folder that holds `cookedpcconsole` and `config`. Packs and pictures contain game art, so keep them to yourself. Git ignores both here.
+
+## Play
+
+Click a tile to move, or a soldier to select one. Tab picks the next soldier. F aims at an enemy and 1 fires. 2 is overwatch, 3 reloads, 4 hunkers down, and Return ends your turn. R starts again after a battle. WASD moves the camera, dragging or Q and E turns it, and scrolling zooms.
+
+Health, aim, mobility and weapon numbers come from your game's settings files. There is no concealment, grenades, abilities, climbing, destruction or mission objective yet. Units are plain boxes.
 
 ## What is approximate
 

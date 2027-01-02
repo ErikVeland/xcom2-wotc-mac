@@ -47,6 +47,10 @@ class TilesTest(unittest.TestCase):
         self.assertNotIn((0, 0, 0), places)
         self.assertIn((0, 0, 100), places)
 
+    def test_sheet_under_the_ground_is_not_a_place(self):
+        places, _, _ = self.grid(quad((0, 0, -140), (400, 0, -140), (400, 400, -140), (0, 400, -140)))
+        self.assertEqual({z for _, _, z in places}, {0})
+
     def test_kerb_is_a_step(self):
         places, at, z = self.grid(box(2 * TILE, 0, 0, 4 * TILE, 4 * TILE, 16))
         to = places[1, 1, 0][1][0]

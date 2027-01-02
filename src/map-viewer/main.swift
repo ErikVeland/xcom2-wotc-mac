@@ -17,7 +17,8 @@ struct Pack: Decodable {
         let scalars: [String: Float]
         let vectors: [String: [Float]]
     }
-    let vertices, indices, instances, places: [Int]
+    let vertices, indices, instances, places, triangles: [Int]
+    let rules: Stage.Rules
     let textures: [Texture]
     let materials: [Material]
     let draws: [[Int]]
@@ -33,7 +34,6 @@ struct Material {
 }
 struct Frame { var view, sun: simd_float4x4; var eye, sunDirection: SIMD4<Float> }
 enum Flag { static let diffuse: UInt32 = 1, normal: UInt32 = 2, masks: UInt32 = 4, masked: UInt32 = 8, blended: UInt32 = 16, glow: UInt32 = 32, specular: UInt32 = 64, leaf: UInt32 = 128 }
-struct Mark { var corner, along, up, colour: SIMD4<Float> }
 
 struct Camera {
     var target = SIMD3<Float>(700, 200, 100), turn: Float = 0.75, tilt: Float = 0.75, distance: Float = 3600, cut: Float = 1e6
@@ -73,7 +73,7 @@ final class Renderer {
     let indices, uniforms, shown, markBuffer: MTLBuffer
     let shadows: MTLTexture
     let draws: [[Int]], firstCutout, firstBlended, indexBytes: Int
-    let spheres: [SIMD4<Float>], places: [Place]
+    let spheres: [SIMD4<Float>], field: Field, rules: Stage.Rules
     let sunDirection = simd_normalize(SIMD3<Float>(-0.45, -0.35, 0.82))
     var targets: (colour: MTLTexture, depth: MTLTexture)?
     var frame: UInt64 = 0, shadowCut: Float = .nan
@@ -183,7 +183,7 @@ final class Renderer {
         let all = shown.contents().bindMemory(to: UInt32.self, capacity: spheres.count)
         for i in 0..<spheres.count { all[i] = UInt32(i) }  // the first part lists everything, for shadows
         markBuffer = device.makeBuffer(length: Self.ahead * Self.markLimit * MemoryLayout<Mark>.stride, options: .storageModeShared)!
-        places = (0..<pack.places[1]).map { i in
+        let places = (0..<pack.places[1]).map { i in
             data.withUnsafeBytes { raw in
                 let at = pack.places[0] + i * 32
                 func whole(_ k: Int) -> Int { Int(raw.loadUnaligned(fromByteOffset: at + k, as: Int32.self)) }
@@ -192,6 +192,13 @@ final class Renderer {
                              cover: (28..<32).map { Int(raw[at + $0]) })
             }
         }
+        let triangles = data.withUnsafeBytes { raw in
+            (0..<pack.triangles[1] * 3).map { i in
+                let p = raw.loadUnaligned(fromByteOffset: pack.triangles[0] + i * 12, as: (Float, Float, Float).self)
+                return Point(p.0, p.1, p.2)
+            }
+        }
+        (field, rules) = (Field(places: places, triangles: triangles), pack.rules)
         let materialBuffer = device.makeBuffer(bytes: materials, length: materials.count * MemoryLayout<Material>.stride, options: .storageModeShared)!
         uniforms = device.makeBuffer(length: Self.ahead * 1024, options: .storageModeShared)!
 
@@ -370,16 +377,25 @@ final class MapView: NSView {
     let renderer: Renderer
     var camera: Camera
     private let metal = CAMetalLayer()
-    private let squad: Walker
-    private var pointer: SIMD2<Float>?, dragged = false
+    private var stage: Stage
+    private let label = NSTextField(wrappingLabelWithString: "")
+    private var seed: UInt64
+    private var pointer: SIMD2<Float>?, dragged = false, goal: SIMD3<Float>?
     private var held = Set<String>(), link: CADisplayLink?, last = CACurrentMediaTime()
 
-    init(renderer: Renderer, camera: Camera, walker: Walker, size: NSSize) {
-        (self.renderer, self.camera, squad) = (renderer, camera, walker)
+    init(renderer: Renderer, camera: Camera, seed: UInt64, size: NSSize) {
+        (self.renderer, self.camera, self.seed) = (renderer, camera, seed)
+        stage = Stage(field: renderer.field, rules: renderer.rules, seed: seed)
         super.init(frame: NSRect(origin: .zero, size: size))
         metal.device = renderer.device; metal.pixelFormat = Renderer.colour
         metal.maximumDrawableCount = Renderer.ahead
         layer = metal; wantsLayer = true
+        label.font = .monospacedSystemFont(ofSize: 15, weight: .medium)
+        label.textColor = .white
+        label.drawsBackground = true; label.backgroundColor = NSColor.black.withAlphaComponent(0.6)
+        label.frame = NSRect(x: 16, y: 16, width: size.width - 32, height: 44)
+        label.autoresizingMask = [.width, .maxYMargin]
+        addSubview(label)
         renderer.queue.addResidencySet(metal.residencySet)
     }
     required init?(coder: NSCoder) { nil }
@@ -410,11 +426,11 @@ final class MapView: NSView {
     override func mouseDown(with event: NSEvent) { dragged = false }
     override func mouseUp(with event: NSEvent) {
         pointer = point(event)
-        if !dragged { aim(); squad.go() }
+        if !dragged { aim(); stage.click() }
     }
     private func aim() {
         guard let pointer else { return }
-        squad.target = squad.pick(from: camera.eye, along: camera.ray(pointer, aspect: Float(bounds.width / max(bounds.height, 1))), below: camera.cut)
+        stage.point(from: camera.eye, along: camera.ray(pointer, aspect: Float(bounds.width / max(bounds.height, 1))), below: camera.cut)
     }
     override func mouseDragged(with event: NSEvent) {
         dragged = true
@@ -439,9 +455,20 @@ final class MapView: NSView {
         if metal.drawableSize != size { metal.drawableSize = size; metal.contentsScale = scale }
         guard let drawable = metal.nextDrawable() else { return }
         aim()
-        squad.advance(dt)
-        if held.remove("t") != nil { squad.visible.toggle() }
-        renderer.render(to: drawable.texture, camera: camera, overlay: squad.marks(), drawable: drawable)
+        stage.advance(dt)
+        for key in held where stage.press(key) { held.remove(key) }
+        if held.remove("r") != nil, stage.battle.winner != nil {
+            seed += 1
+            stage = Stage(field: renderer.field, rules: renderer.rules, seed: seed)
+        }
+        if let focus = stage.takeFocus() { goal = focus }
+        if let goal {  // glide to whoever is acting
+            camera.target += (goal - camera.target) * min(dt * 5, 1)
+            if simd_distance(goal, camera.target) < 4 || !held.isDisjoint(with: ["w", "a", "s", "d"]) { self.goal = nil }
+        }
+        let text = stage.status()
+        if label.stringValue != text { label.stringValue = text }
+        renderer.render(to: drawable.texture, camera: camera, overlay: stage.marks(), drawable: drawable)
     }
 }
 
@@ -456,8 +483,8 @@ while !words.isEmpty {
 }
 guard let path else {
     stop("""
-        usage: viewer MAP.pack [--camera x,y,z,turn,tilt,distance] [--cut HEIGHT] [--size WxH] [--start x,y]
-                      [--shot OUT.png [--frames N] [--target x,y]]
+        usage: viewer MAP.pack [--camera x,y,z,turn,tilt,distance] [--cut HEIGHT] [--size WxH] [--seed N]
+                      [--shot OUT.png [--frames N] [--play yes]]
         """)
 }
 var camera = Camera()
@@ -474,22 +501,15 @@ let shaders = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathCom
 let renderer = try Renderer(pack: URL(fileURLWithPath: path), shaders: shaders)
 print(String(format: "Loaded in %.2f s on %@", CACurrentMediaTime() - started, renderer.device.name))
 
-func spot(_ name: String) -> SIMD2<Float>? {
-    guard let text = options[name] else { return nil }
-    let p = text.split(separator: ",").compactMap { Float($0) }
-    guard p.count == 2 else { stop("\(name) needs x,y.") }
-    return SIMD2(p[0], p[1])
-}
-guard let walker = Walker(places: renderer.places, start: spot("--start") ?? SIMD2(-384, -1900)) else { stop("The map has nowhere to stand.") }
+let seed = options["--seed"].flatMap { UInt64($0) } ?? 1
 
 if let shot = options["--shot"] {
-    walker.visible = options["--target"] != nil
-    walker.target = spot("--target").flatMap { walker.nearest($0) }
+    let stage = options["--play"] == nil ? nil : Stage(field: renderer.field, rules: renderer.rules, seed: seed)
     let d = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Renderer.colour, width: size[0], height: size[1], mipmapped: false)
     d.usage = .renderTarget; d.storageMode = .shared
     let target = renderer.device.makeTexture(descriptor: d)!
     renderer.residency.addAllocation(target); renderer.residency.commit()
-    for _ in 0..<(options["--frames"].flatMap { Int($0) } ?? 1) { renderer.render(to: target, camera: camera, overlay: walker.marks()) }
+    for _ in 0..<(options["--frames"].flatMap { Int($0) } ?? 1) { renderer.render(to: target, camera: camera, overlay: stage?.marks() ?? []) }
     renderer.finish()
     Thread.sleep(forTimeInterval: 0.1)  // timing reports arrive just after the work
     let times = renderer.times()
@@ -513,9 +533,9 @@ if let shot = options["--shot"] {
 let app = NSApplication.shared, delegate = Delegate()
 app.setActivationPolicy(.regular)
 app.delegate = delegate
-let view = MapView(renderer: renderer, camera: camera, walker: walker, size: NSSize(width: size[0], height: size[1]))
+let view = MapView(renderer: renderer, camera: camera, seed: seed, size: NSSize(width: size[0], height: size[1]))
 let window = NSWindow(contentRect: view.frame, styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-window.title = "Gatecrasher map (click to walk, WASD move, Q and E turn, scroll zooms, [ and ] lift roofs, T hides tiles)"
+window.title = "Gatecrasher map (click moves, F aims, 1 fires, 2 overwatch, 3 reload, 4 hunker, Return ends turn)"
 window.contentView = view
 window.makeFirstResponder(view)
 window.center(); window.makeKeyAndOrderFront(nil)

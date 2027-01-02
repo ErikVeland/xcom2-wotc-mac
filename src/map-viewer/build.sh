@@ -1,5 +1,10 @@
 #!/bin/sh
-# Builds the viewer next to its sources. Needs Xcode 26 or later.
+# Builds the viewer next to its sources, or runs the battle checks with "test". Needs Xcode 26 or later.
 set -eu
 cd "$(dirname "$0")"
-xcrun swiftc -swift-version 5 -O -target arm64-apple-macos26.0 main.swift Walker.swift -o viewer
+swift="xcrun swiftc -swift-version 5 -O -target arm64-apple-macos26.0"
+if [ "${1:-}" = test ]; then
+    $swift -parse-as-library Field.swift Battle.swift BattleTests.swift -o battle-tests
+    exec ./battle-tests
+fi
+$swift main.swift Field.swift Battle.swift Stage.swift -o viewer

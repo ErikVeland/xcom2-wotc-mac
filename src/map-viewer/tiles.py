@@ -5,8 +5,9 @@ so treat it as something to compare with the game, not as the game's answer.
 """
 import numpy as np
 
-TILE, LEVEL = 96.0, 64.0
+TILE = 96.0
 STEP = 40.0              # tallest rise a soldier walks up without climbing
+BOTTOM = -64.0           # the ground is near 0; backdrop sheets lie further down
 HEADROOM = 130.0         # clear height needed above a floor
 LOW, HIGH = 44.0, 108.0  # heights above the floor at which an obstacle gives half or full cover
 SIDES = ((1, 0), (0, 1), (-1, 0), (0, -1))
@@ -45,7 +46,7 @@ def floors(tris, lo, shape):
     same = np.append((at[1:] == at[:-1]).all(1), False)
     gap = np.where(same, np.append(z[1:], np.inf) - z, np.inf)
     # Thin layers such as rugs and road paint sit on the floor: only the top one counts.
-    good = (slope > 0.7) & (gap >= HEADROOM)
+    good = (slope > 0.7) & (gap >= HEADROOM) & (z > BOTTOM)
     return at[good], z[good]
 
 

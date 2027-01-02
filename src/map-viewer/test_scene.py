@@ -1,7 +1,7 @@
 """Checks the parts that need no game files."""
 import pathlib, struct, tempfile, unittest
 import numpy as np
-from pack import edge_pieces
+from pack import door, edge_pieces
 from scene import matrix
 from upk import MAGIC, blocks
 
@@ -22,6 +22,11 @@ class SceneTest(unittest.TestCase):
     def test_bad_chunk_is_refused(self):
         with self.assertRaises(ValueError):
             blocks(bytes(16), 0, None)
+
+    def test_only_doors_that_open_are_ways_through(self):
+        self.assertTrue(door("XComInteractiveLevelActor", "doors.meshes.glass_a"))
+        self.assertFalse(door("XComInteractiveLevelActor", "crate.meshes.crate_a"))
+        self.assertFalse(door("XComDestructibleActor", "doors.meshes.glass_a"))
 
     def test_edge_pieces_skips_mission_and_checkpoint_pieces(self):
         row = ('arrAllPCPDefs=(MapName="{}", arrPlotTypes[0]="CityCenter", \\\\\n'
