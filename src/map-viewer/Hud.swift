@@ -6,7 +6,7 @@ final class Hud: NSView {
     var press: (String) -> Void = { _ in }, pick: (Int) -> Void = { _ in }
     private var spots: [(rect: NSRect, act: () -> Void)] = []  // what can be clicked, as it was last drawn
 
-    private static let back = NSColor(calibratedWhite: 0.07, alpha: 0.78), ink = NSColor(calibratedWhite: 0.96, alpha: 1), faint = NSColor(calibratedWhite: 0.66, alpha: 1)
+    private static let back = NSColor(calibratedWhite: 0.07, alpha: 0.9), ink = NSColor(calibratedWhite: 0.96, alpha: 1), faint = NSColor(calibratedWhite: 0.76, alpha: 1)
     private static let ours = NSColor.systemTeal, theirs = NSColor.systemRed, good = NSColor.systemGreen, warm = NSColor.systemOrange
 
     override var isFlipped: Bool { true }
@@ -125,6 +125,7 @@ final class Hud: NSView {
         for (critical, x, name, value) in [(false, r.minX + 90, "to hit", s.odds.hit), (true, r.maxX - 90, "critical", min(s.odds.critical, s.odds.hit))] {
             centred(line("\(value)%", 30, critical ? Hud.warm : Hud.ink, .bold), x: x, y: r.minY + 10)
             centred(line(name, 12, Hud.faint), x: x, y: r.minY + 48)
+            if critical, value == 0 { centred(line("The target has cover", 12, Hud.faint), x: x, y: r.minY + 78) }
             for (k, reason) in s.why.filter({ $0.critical == critical }).enumerated() {
                 let y = r.minY + 78 + CGFloat(k) * 18, number = line(reason.value > 0 ? "+\(reason.value)" : "\(reason.value)", 12, reason.value > 0 ? Hud.good : Hud.theirs, .semibold)
                 line(reason.name, 12, Hud.faint).draw(at: NSPoint(x: x - 76, y: y))

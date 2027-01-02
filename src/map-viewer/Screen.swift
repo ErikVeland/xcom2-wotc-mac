@@ -15,7 +15,7 @@ extension Stage {
     func screen() -> Screen {
         let b = battle, u = b.units[chosen], over = b.winner != nil
         var out = Screen(message: message)
-        out.title = over ? (b.winner == .squad ? "Mission complete" : "Mission failed") : "Turn \(b.round)  \u{00B7}  \(b.turn == .squad ? "Your squad" : "Enemy")"
+        out.title = over ? (b.winner == .squad ? "Mission complete" : "Mission failed") : "Turn \(side == .enemy && b.turn == .squad ? b.round - 1 : b.round)  \u{00B7}  \(side == .squad ? "Your squad" : "Enemy")"
         if let c = b.charge { out.goals.append(.init(text: "Plant the charge on the statue", done: c.planted)) }
         out.goals.append(.init(text: "Defeat every enemy", done: b.living(.enemy).isEmpty))
         guard !over else { return out }
@@ -23,7 +23,7 @@ extension Stage {
         var notes = b.units.filter { $0.bleeding > 0 }.map { "\($0.kind.name) bleeds out in \($0.bleeding) turn\($0.bleeding == 1 ? "" : "s")" }
         if u.hidden { notes.insert("Hidden", at: 0) }
         if u.marked > 0 { notes.insert("Marked", at: 0) }
-        out.soldier = .init(name: u.kind.name, health: health[chosen], most: u.kind.health, ammo: u.ammo, clip: u.kind.clip, actions: u.actions, will: u.will, calm: u.calm, notes: notes)
+        out.soldier = .init(name: u.kind.name, health: health[chosen], most: u.kind.health, ammo: u.ammo, clip: u.kind.clip, actions: side == .squad ? u.actions : 0, will: u.will, calm: u.calm, notes: notes)
 
         let targets = b.targets(chosen), able = mine && u.actions > 0, sheltered = field.places[u.at].cover.contains { $0 > 0 }
         out.buttons = [

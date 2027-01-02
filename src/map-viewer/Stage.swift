@@ -6,8 +6,9 @@ struct Mark { var corner, along, up, colour: SIMD4<Float> }
 final class Stage {
     private(set) var battle: Battle
     private let looks: [Look]
-    private var field: Field { battle.field }
+    var field: Field { battle.field }
     private(set) var broken: Set<Int> = []  // objects that the screen no longer shows
+    private(set) var side = Side.squad     // whose turn the screen is showing
     private var stray: Point?
     private(set) var chosen = 0, aimed: Int?, hover: Int?
     private(set) var shown: [Point], standing: [Bool], seen: [Bool], health: [Int]  // as the screen has them, which lags behind the rules
@@ -211,7 +212,7 @@ final class Stage {
         case .noticed(let group):
             if let first = group.first(where: { seen[$0] }) { focus = shown[first] }
             message = "The enemy has seen you and runs for cover."; clock = 1
-        case .turn(let side): message = side == .squad ? "Your turn." : "Enemy turn."; clock = 0.5
+        case .turn(let side): self.side = side; message = side == .squad ? "Your turn." : "Enemy turn."; clock = 0.5
         case .over(let won): message = won ? "The statue is rigged and the enemy is gone. You won. Press R for another battle." : "Your squad is lost. Press R to try again."
         }
         waiting.removeFirst()
