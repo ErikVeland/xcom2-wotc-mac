@@ -33,6 +33,7 @@ Click a tile to move, or a soldier to select one. Blue tiles cost one action and
 - **Concealment:** the squad starts hidden. It is found out, all at once, when a soldier attacks or stands without cover within eight tiles of an enemy that sees them.
 - **Mission:** plant the charge at the foot of the statue and kill every enemy, in either order. Planting needs one action left but does not use it, and it gives the squad away.
 - **Destruction:** a grenade breaks every object in its blast that is weak enough, and a missed shot may break the one that it lands on. Damage to objects does not add up, and misses spare the cover that the squad is using. Destroyed objects leave no cover.
+- **Will and bleeding out:** soldiers start with a random will. It drops when they first meet an enemy group or are wounded. A soldier who would die may bleed out instead, with a better chance for more will, and lives for four more turns. The squad loses when nobody is left who can act. New rookies cannot panic on this mission in the game, so there is no panic here.
 - **Enemies:** a patrol of three and a guard group of three walk their own strips of ground. A group that meets the squad runs for cover at once. Noise and fallen friends draw in groups that have not.
 - **Decisions:** `Mind.swift` runs the game's decision trees. They cover jobs, targets, marking, overwatch, and the scores for each place to move to.
 
@@ -40,7 +41,7 @@ What still differs from the game:
 
 - The game's own code for sight, routes, cover angles and patrol routes is compiled and cannot be read as script. This follows its known behaviour, on tiles that are estimated from the map.
 - A wall shelters a unit from everyone beyond its line. That reading fits the game's settings for cover angles, but it has not been compared with the game.
-- Objects do not burn or explode, windows break at the first hit that is strong enough, and a falling floor does no damage. There is no bleeding out, will or panic. The mission has no reinforcements in the game either.
+- Objects do not burn or explode, windows break at the first hit that is strong enough, and a falling floor does no damage. Nobody can be carried. The mission has no reinforcements in the game either.
 - A grenade needs a clear line to where it lands.
 - Enemies never use their grenade, which the game also rules out for this officer on Veteran.
 

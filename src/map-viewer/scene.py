@@ -136,7 +136,7 @@ def mesh(p, r):
     sections = []
     for _ in range(count):
         material, _, _, _, first, tris, _, _, slot, parts = struct.unpack_from("<10i", b, at)
-        pieces = [struct.unpack_from("<2i", b, at + 44 + 8 * k) for k in range(parts)]
+        pieces = [struct.unpack_from("<2i", b, at + 40 + 8 * k) for k in range(parts)]
         at += 44 + 8 * parts + 1
         sections.append((material, first, tris, slot, pieces))
     at += 8

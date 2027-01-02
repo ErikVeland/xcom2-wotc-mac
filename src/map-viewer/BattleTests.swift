@@ -32,6 +32,7 @@ private let numbers = Numbers(
     angleNear: 10, angleFar: 40, angleTiles: 11, angleBonus: 0.5, reaction: 0.3, reactionDash: 0.4, graze: 0.5,
     fullSquad: 4, assistFrom: 50, assistMost: 95, missStreak: 10, hitStreak: 0, lostOurs: 10, lostTheirs: -10, assist: 1.1,
     markAim: 10, markCritical: 0, markCooldown: 2, markTurns: 2, forgetAfter: 10, difficulty: 1,
+    bleedTurns: 4, bleedHarder: 10, willSight: 0.05, willChance: 0.5, willMost: 0.33, willHurt: 5,
     noCover: -4, midCover: 1, leaderCover: 2.5, goodCover: 1.1, distanceScale: 16, linger: 0.75, spread: 6, spreadLeast: 0.2)
 
 /// A small tree in the style of the game's: run for cover when met, then move once, and shoot or keep watch.
@@ -54,11 +55,11 @@ private let minds: Minds = {
                  jobs: [Minds.Job(name: "Leader", engaged: true, takers: ["Boss", "Grunt"]), Minds.Job(name: "Guard", engaged: false, takers: ["Grunt"])])
 }()
 
-private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: Int = 4, flank: Int = 40, range: [Int] = [], mind: String? = nil, grenade: Bool = false, mobility: Float = 12) -> Kind {
+private func kind(_ name: String, health: Int = 5, aim: Int = 65, damage: Int = 4, flank: Int = 40, range: [Int] = [], mind: String? = nil, grenade: Bool = false, mobility: Float = 12, will: Int = 40) -> Kind {
     let harm = Harm(damage: damage, spread: 1, plusOne: 0, critical: 2)
     return Kind(name: name, template: mind ?? "Soldier", health: health, aim: aim, defence: 0, dodge: 0, critical: 0, flank: flank,
                 mobility: mobility, sight: 27, detection: 12, noise: 27, ideal: 6, harm: harm, clip: 3, breaks: 5, range: range, figure: 0,
-                grenade: grenade ? Grenade(harm: Harm(damage: 3, spread: 0, plusOne: 0, critical: 0), range: 10, radius: 3, noise: 30, breaks: 10) : nil, mind: mind, marks: false)
+                grenade: grenade ? Grenade(harm: Harm(damage: 3, spread: 0, plusOne: 0, critical: 0), range: 10, radius: 3, noise: 30, breaks: 10) : nil, will: will, willSpread: 0, mind: mind, marks: false)
 }
 private func grunt(_ name: String, health: Int = 5, mobility: Float = 12) -> Kind { kind(name, health: health, mind: "Grunt", mobility: mobility) }
 private func post(_ name: String) -> Kind { grunt(name, mobility: 0) }  // one that stays put
@@ -68,7 +69,7 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
 
 @main enum Tests {
     static func main() {
-        ground(); sight(); paths(); cover(); odds(); orders(); reactions(); concealment(); grenades(); thinking(); groups(); unseen(); objective(); breaking(); wholeBattles()
+        ground(); sight(); paths(); cover(); odds(); orders(); reactions(); concealment(); grenades(); thinking(); groups(); unseen(); objective(); breaking(); bleeding(); wholeBattles()
         print(failures == 0 ? "All battle checks passed." : "\(failures) checks failed.")
         exit(failures == 0 ? 0 : 1)
     }
@@ -273,7 +274,7 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
         let f = arena(12)
         func start(_ enemy: Int, hidden: Bool = false) -> Battle {
             Battle(field: f, numbers: numbers, minds: minds, squad: [(kind("A", aim: 200), 0), (kind("B"), 1)], pods: [[(kind("C", health: 1, mind: "Grunt", mobility: 0), enemy)]],
-                   charge: Charge(at: f.places[0].position, from: [0]), hidden: hidden, seed: 3)
+                   charge: Charge(at: f.places[0].position), hidden: hidden, seed: 3)
         }
         let first = start(60)
         check(!first.plant(1), "the charge needs the right place")
@@ -328,6 +329,28 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
             check(!broken(b).contains(6), "a miss spares the squad's own cover")
             check(f.places[5 * side + 5].cover[0] == 1, "a battle leaves the ground it was given alone")
         }
+    }
+
+    static func bleeding() {
+        let f = arena(12), killer = kind("E", health: 50, aim: 300, damage: 20, mind: "Grunt", mobility: 0)
+        func start(will: Int, seed: Int = 1, mates: Int = 1, foe: Kind? = nil) -> Battle {
+            battle(f, (0...mates).map { (kind("S\($0)", aim: 200, will: will), $0 == 0 ? 60 : 130 + $0) }, [[(foe ?? killer, 64)]], seed: UInt64(seed))
+        }
+        var saved = 0
+        for seed in 1...200 {
+            let b = start(will: 40, seed: seed, mates: 0)
+            b.endTurn()
+            check((b.winner == .enemy) != b.units[0].alive, "nobody left who can act is a defeat")
+            if b.units[0].bleeding > 0 { saved += 1 }
+        }
+        check((35...90).contains(saved), "about three in ten bleed out, not \(saved) of 200")
+        let b = start(will: 200, mates: 3, foe: kind("E", health: 500, aim: 300, damage: 20, mind: "Grunt", mobility: 0))
+        b.endTurn()
+        let down = b.units.firstIndex { $0.bleeding > 0 }
+        check(down != nil && b.units[down!].health == 1 && !b.move(down!, to: 0), "someone bleeding out cannot act")
+        var lost = 0
+        for seed in 1...100 { let b = start(will: 40, seed: seed); check([38, 40].contains(b.units[0].will), "one enemy costs two points or nothing"); lost += b.units[0].will == 38 ? 1 : 0 }
+        check((30...70).contains(lost), "half of them lose nerve")
     }
 
     static func wholeBattles() {

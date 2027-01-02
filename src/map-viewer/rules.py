@@ -15,7 +15,7 @@ GEAR = {"Soldier": ("AssaultRifle_Conventional", "AssaultRifle_Conventional", "M
 ROOTS = ["GenericAIRoot", "GenericScamperRoot"]
 
 # Our name for each number: the settings file, the section, and the game's name for it.
-AIM, MIND = ("gamecore", "XComGame.X2AbilityToHitCalc_StandardAim"), ("ai", "XComGame.XGAIBehavior")
+AIM, STATE, MIND = ("gamecore", "XComGame.X2AbilityToHitCalc_StandardAim"), ("gamecore", "XComGame.X2StatusEffects"), ("ai", "XComGame.XGAIBehavior")
 NUMBERS = {
     "halfCover": (*AIM, "LOW_COVER_BONUS"), "fullCover": (*AIM, "HIGH_COVER_BONUS"),
     "angleNear": (*AIM, "MIN_ANGLE_TO_COVER"), "angleFar": (*AIM, "MAX_ANGLE_TO_COVER"),
@@ -31,6 +31,7 @@ NUMBERS = {
     "markAim": ("gamecore", "XComGame.X2Effect_Marked", "ACCURACY_CHANCE_BONUS"),
     "markCritical": ("gamecore", "XComGame.X2Effect_Marked", "CRIT_CHANCE_BONUS"),
     "markCooldown": ("gamedata_soldierskills", None, "MARK_TARGET_LOCAL_COOLDOWN"),
+    "bleedTurns": (*STATE, "BLEEDINGOUT_TURNS"), "bleedHarder": (*STATE, "BLEEDOUT_BASE"),
     "forgetAfter": ("ai", None, "RemoveAlertDataOlderThanAge"),
     "noCover": (*MIND, "CALC_NO_COVER_FACTOR"), "midCover": (*MIND, "CALC_MID_COVER_FACTOR"),
     "goodCover": (*MIND, "CALC_FULL_COVER_FACTOR"), "leaderCover": (*MIND, "CALC_FULL_COVER_FACTOR_POD_LEADER"),
@@ -102,7 +103,10 @@ def kind(s, template, label):
     steps = re.findall(rf"^{table}\[(\d+)\]\s*=\s*(-?\d+)", s.text("gamedata_weapondata"), re.M) if table else []
     if table and not steps:
         raise ValueError(f"no range table {table}")
-    return {"name": label, "template": template, "health": int(c["hp"]), "aim": int(c["offense"]), "defence": int(c.get("defense", 0)),
+    chance = [fields(r) for r in s.rows("gamedata_characterstats", "RandomizedBaseStats", f"{template} X2CharacterTemplate")]
+    will = next((r for r in chance if r["stattype"] == "eStat_Will"), {"statamount": c["will"], "randstatamount": 0})
+    return {"name": label, "template": template, "will": int(will["statamount"]), "willSpread": int(will["randstatamount"]),
+            "health": int(c["hp"]), "aim": int(c["offense"]), "defence": int(c.get("defense", 0)),
             "dodge": int(c.get("dodge", 0)), "critical": int(c.get("critchance", 0)), "flank": int(c["flankingcritchance"]),
             "mobility": c["mobility"], "sight": c["sightradius"], "detection": c["detectionradius"],
             "noise": weapon(base + "_iSoundRange"), "ideal": weapon(template + "_idealRange") if mind else 0,
@@ -110,6 +114,15 @@ def kind(s, template, label):
             "figure": list(figures.LOOKS).index(template), "mind": mind, "marks": template == "AdvCaptainM1",
             "grenade": grenade and {"harm": harm(s, grenade), "range": weapon(grenade + "_Range"), "radius": weapon(grenade + "_Radius"),
                                     "noise": weapon(grenade + "_iSoundRange"), "breaks": weapon(grenade + "_iEnvironmentDamage")}}
+
+
+def nerve(s):
+    """What a soldier's will loses on meeting an enemy, and with a wound."""
+    def event(name):
+        return fields(s.rows("gamecore", name + "WillRollData", "XComGame.X2EventListener_DefaultWillEvents")[0])
+    met, hurt = event("SawEnemyUnit"), event("Wounded")
+    return {"willSight": number(met["willlossstatmultiplier"]), "willChance": number(met["willlosschance"]),
+            "willMost": number(met["maxwillpercentagelostpermission"]), "willHurt": number(hurt["willlossstatmultiplier"])}
 
 
 def trees(s, roots):
@@ -167,5 +180,5 @@ def rules(config):
         return kind(s, template, f"{label} {count[template]}" if everyone.count(template) > 1 else label)
     numbers = {ours: number(s.value(name, key, title)) for ours, (name, title, key) in NUMBERS.items()}
     return {"squad": [person(t) for t in SQUAD], "pods": [[person(t) for t in pod] for pod in pods], "zones": zones, "start": start,
-            "numbers": {**numbers, "difficulty": DIFFICULTY, "markTurns": 2},  # the script sets how long a mark lasts
+            "numbers": {**numbers, **nerve(s), "difficulty": DIFFICULTY, "markTurns": 2},  # the script sets how long a mark lasts
             "minds": {"trees": trees(s, ROOTS), "tastes": tastes(s), "jobs": jobs(s, MISSION)}}

@@ -570,7 +570,7 @@ while !words.isEmpty {
 guard let path else {
     stop("""
         usage: viewer MAP.pack [--camera x,y,z,turn,tilt,distance] [--cut HEIGHT] [--size WxH] [--seed N]
-                      [--shot OUT.png [--frames N] [--play yes | --moment squad|walk|enemy|shot|fallen]]
+                      [--shot OUT.png [--frames N] [--play yes | --moment squad|walk|enemy|shot|fallen|broken]]
         """)
 }
 var camera = Camera()

@@ -19,6 +19,7 @@ struct Kind: Decodable {
     let range: [Int]        // change in aim at each distance in tiles
     let figure: Int         // which soldier to draw
     let grenade: Grenade?
+    let will, willSpread: Int  // the least will at the start, and the number of values it may take from there
     let mind: String?       // whose decision tree it follows
     let marks: Bool         // can mark a target for the others
     var steps: Float { mobility / Battle.metres }
@@ -33,6 +34,8 @@ struct Numbers: Decodable {
     let assist: Float
     let markAim, markCritical, markCooldown, markTurns: Int
     let forgetAfter, difficulty: Int
+    let bleedTurns, bleedHarder: Int  // how long someone bleeds out, and what is taken from will for the chance of it
+    let willSight, willChance, willMost, willHurt: Float  // losses: share for each enemy first seen, its chance, the most of those in all, and points for a wound
     let noCover, midCover, leaderCover, goodCover, distanceScale, linger, spread, spreadLeast: Float
 }
 
@@ -60,12 +63,19 @@ struct Unit {
     var hidden = false                    // the squad starts out concealed
     var alert = Alert.calm, clues: [Clue] = []
     var marked = 0, markReady = 0         // turns left of each
-    var alive: Bool { health > 0 }
+    var will = 0, calm = 0, shaken = 0    // now, at the start, and the part of the loss that came from meeting enemies
+    var bleeding = 0                      // turns left to live, or 0
+    var alive: Bool { health > 0 && bleeding == 0 }  // able to act
 }
 
 struct Odds: Equatable { var hit = 0, critical = 0, graze = 0, cover = 0; var flanked = false }
-/// The explosive that the squad has come to plant, and the places it can be planted from.
-struct Charge { let at: Point, from: Set<Int>; var planted = false }
+/// The explosive that the squad has come to plant.
+struct Charge {
+    let at: Point
+    var planted = false
+    /// Whether someone at this place can plant it. The game's own tile is not known, so this takes the ones beside it.
+    func within(_ p: Place) -> Bool { let gap = p.position - at; return p.open && length(Point(gap.x, gap.y, 0)) < Field.tile * 0.75 && abs(gap.z) < 90 }
+}
 
 enum Outcome: Equatable {
     case miss, graze(Int), hit(Int), critical(Int)
@@ -76,7 +86,7 @@ struct Blow: Equatable { let unit, damage: Int }
 /// What happened, in order, for the screen to play back.
 enum Event: Equatable {
     case stray(Point)  // where the shot that comes next lands, when it misses
-    case walk(Int, [Int]), shot(Int, Int, Outcome, reaction: Bool), thrown(Int, Int, [Blow]), planted(Int), broke([Int]), dropped(Int, Int), fell(Int), note(Int, String)
+    case walk(Int, [Int]), shot(Int, Int, Outcome, reaction: Bool), thrown(Int, Int, [Blow]), planted(Int), broke([Int]), dropped(Int, Int), bleeds(Int), fell(Int), note(Int, String)
     case exposed(Int), noticed([Int]), inView([Int]), turn(Side), over(won: Bool)
 }
 
@@ -103,6 +113,7 @@ final class Battle {
     private(set) var culprit = -1, uncovered: Set<Int> = []  // who set off the group that is running for cover, and who was hidden until then
     private(set) var unknown: Set<String> = []    // parts of the decision trees that nothing here answers
     private let grounds: [Set<Int>]               // where each group patrols
+    private var met: Set<Int> = []                // groups that the squad has seen
     private var dice: Dice, events: [Event] = [], alarmed: [Int] = [], bumped: Set<Int> = []
     private var missStreak = 0, hitStreak = 0, posts: Posts, running = false
 
@@ -116,7 +127,11 @@ final class Battle {
             Unit(kind: k, side: side, pod: pod, at: at, health: k.health, ammo: k.clip, grenades: k.grenade == nil ? 0 : 1)
         }
         units = squad.map { unit($0.0, $0.1, .squad, -1) } + pods.enumerated().flatMap { n, pod in pod.map { unit($0.0, $0.1, .enemy, n) } }
-        for u in squad.indices { units[u].actions = 2; units[u].hidden = hidden }
+        for u in squad.indices { 
+            (units[u].actions, units[u].hidden) = (2, hidden)
+            units[u].calm = units[u].kind.will + roll(max(units[u].kind.willSpread, 1))
+            units[u].will = units[u].calm
+        }
         look()
         settle()
     }
@@ -188,7 +203,7 @@ final class Battle {
     func caught(by g: Grenade, at place: Int) -> [Int] {
         let up = Point(0, 0, 32)
         return units.indices.filter { u in
-            units[u].alive && field.distance(units[u].at, place) * Self.metres <= g.radius
+            units[u].health > 0 && field.distance(units[u].at, place) * Self.metres <= g.radius
                 && (units[u].at == place || field.clear(field.places[place].position + up, field.places[units[u].at].position + Point(0, 0, Field.chest)))
         }
     }
@@ -251,7 +266,7 @@ final class Battle {
     }
 
     /// Planting needs an action left, but does not use it up. Everyone hidden is found out.
-    func canPlant(_ u: Int) -> Bool { ready(u) && units[u].side == .squad && charge.map { !$0.planted && $0.from.contains(units[u].at) } == true }
+    func canPlant(_ u: Int) -> Bool { ready(u) && units[u].side == .squad && charge.map { !$0.planted && $0.within(field.places[units[u].at]) } == true }
     @discardableResult func plant(_ u: Int) -> Bool {
         guard canPlant(u) else { return false }
         charge!.planted = true
@@ -301,6 +316,10 @@ final class Battle {
             }
             (units[u].watching, units[u].ambush, units[u].hunkered, units[u].dashed) = (false, false, false, false)
             units[u].markReady = max(units[u].markReady - 1, 0)
+            if units[u].bleeding > 0 {
+                units[u].bleeding -= 1
+                if units[u].bleeding == 0 { units[u].health = 0; events.append(.fell(u)) }
+            }
         }
         events.append(.turn(side))
     }
@@ -370,15 +389,28 @@ final class Battle {
     }
 
     private func hurt(_ t: Int, _ damage: Int, by u: Int) {
+        let downed = units[t].bleeding > 0
         units[t].health = max(units[t].health - damage, 0)
+        if units[t].side == .squad, damage > 0, !downed {
+            if units[t].health == 0 {  // a soldier may bleed out instead of dying at once
+                if dice.percent() <= units[t].will - numbers.bleedHarder { (units[t].health, units[t].bleeding) = (1, numbers.bleedTurns) }
+            } else { _ = shake(t, numbers.willHurt * Float(units[t].health) / Float(units[t].kind.health)) }
+        } else if downed { (units[t].health, units[t].bleeding) = (0, 0) }
         func clue(_ cause: Clue.Cause) -> Clue { Clue(cause: cause, sort: .guess, place: units[u].at, source: u, turn: round) }
-        if units[t].alive { tell(t, clue(.hurt)) } else { events.append(.fell(t)) }
+        if units[t].alive { tell(t, clue(.hurt)) } else { events.append(units[t].bleeding > 0 ? .bleeds(t) : .fell(t)) }
         if units[t].side == .enemy {
             for e in living(.enemy) where e != t && units[u].side == .squad && sees(e, t) {
                 tell(e, clue(units[t].alive ? .mateHurt : units[e].pod == units[t].pod ? .shotAt : .corpse))
             }
         }
         finish()
+    }
+
+    /// Lose will. The part after the point is the chance of losing one more.
+    private func shake(_ u: Int, _ loss: Float) -> Int {
+        let lost = min(max(Int(loss) + (Float.random(in: 0..<1, using: &dice) < loss - loss.rounded(.down) ? 1 : 0), 1), units[u].will)
+        units[u].will -= lost
+        return lost
     }
 
     /// The squad wins when no enemy is left and the charge is planted, in either order.
@@ -473,6 +505,13 @@ final class Battle {
         }
         let now = enemies.filter { e in squad.contains { field.sees(units[$0].at, units[e].at, within: units[$0].kind.sight / Self.metres) } }
         if now != inView { show(); inView = now; bumped.subtract(now); events.append(.inView(now)) }
+        for pod in Set(now.map { units[$0].pod }).subtracting(met).sorted() {  // meeting a group for the first time costs nerve
+            met.insert(pod)
+            for s in squad { for _ in living(pod: pod) where Float(dice.percent()) < numbers.willChance * 100 {
+                let most = Int(Float(units[s].calm) * numbers.willMost)
+                if units[s].shaken < most { units[s].shaken += shake(s, Float(units[s].calm) * numbers.willSight) }
+            } }
+        }
     }
 
     /// Groups that have just met the squad each run for cover, once.
@@ -583,11 +622,7 @@ extension Battle {
         let pods = zip(rules.pods, grounds).map { pod, ground in
             Array(zip(pod, spots(ground.filter { field.reach(from: $0, limit: 4).cost.count > 20 }.randomElement(using: &dice) ?? first, pod.count)))
         }
-        let foot = field.places.indices.filter { i in
-            let gap = field.places[i].position - Self.monument
-            return length(Point(gap.x, gap.y, 0)) < Field.tile * 0.75 && abs(gap.z) < 90
-        }
         self.init(field: field, numbers: rules.numbers, minds: rules.minds, squad: Array(zip(rules.squad, spots(first, rules.squad.count))), pods: pods,
-                  grounds: grounds.map(Set.init), charge: Charge(at: Self.monument, from: Set(foot)), seed: seed)
+                  grounds: grounds.map(Set.init), charge: Charge(at: Self.monument), seed: seed)
     }
 }

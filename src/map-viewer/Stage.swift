@@ -172,6 +172,8 @@ final class Stage {
             motions[u].face(shown[t] - shown[u])
             motions[u].play(.fire)
             (pending, clock) = (event, look(u).shots.first ?? 0)
+        case .bleeds(let u): (standing[u], health[u]) = (false, 1); motions[u].play(.fall); message += " \(name(u)) is bleeding out."; clock = 1
+        case .fell(let u) where !standing[u]: health[u] = 0; message = "\(name(u)) has died."; clock = 1  // someone who was bleeding out
         case .fell(let u): standing[u] = false; motions[u].play(.fall); message += " \(name(u)) is down."; clock = 1
         case .note(let u, _) where unseen(u): break
         case .note(let u, let text): message = "\(name(u)): \(text)."; clock = 0.5
@@ -227,10 +229,11 @@ final class Stage {
     func status() -> String {
         guard battle.winner == nil, battle.units.indices.contains(chosen) else { return message }
         let u = battle.units[chosen]
-        var text = "\(u.kind.name)   Health \(u.health)/\(u.kind.health)   Ammo \(u.ammo)/\(u.kind.clip)   Actions \(u.actions)"
+        var text = "\(u.kind.name)   Health \(u.health)/\(u.kind.health)   Ammo \(u.ammo)/\(u.kind.clip)   Actions \(u.actions)   Will \(u.will)/\(u.calm)"
         if u.grenades > 0 { text += "   Grenade" }
         if u.hidden { text += "   Hidden" }
         if u.marked > 0 { text += "   Marked" }
+        for b in battle.units where b.bleeding > 0 { text += "   \(b.kind.name) dies in \(b.bleeding) turn\(b.bleeding == 1 ? "" : "s")" }
         if let c = battle.charge {
             text += c.planted ? "\nCharge planted. Kill every enemy." : battle.canPlant(chosen) ? "\nPress 6 to plant the charge." : "\nPlant the charge on the statue, and kill every enemy."
         }

@@ -35,6 +35,11 @@ LIST=10
 LIST=11
 LIST=12
 LIST=13
+[XComGame.X2EventListener_DefaultWillEvents]
+SawEnemyUnitWillRollData=(WillLossChance=0.5, WillLossStatMultiplier=0.05, MaxWillPercentageLostPerMission=0.33)
+SquadmateWoundedWillRollData=(WillLossStatMultiplier=9)
+WoundedWillRollData=(WillLossChance=1, \\\\
+\tWillLossStatMultiplier=5)
 """
 
 
@@ -54,6 +59,9 @@ class Rules(unittest.TestCase):
         self.assertEqual(s.value("gamecore", "LIST"), "11")  # listed by difficulty
         with self.assertRaises(ValueError):
             s.value("gamecore", "MISSING")
+
+    def test_nerve(self):
+        self.assertEqual(rules.nerve(self.settings), {"willSight": 0.05, "willChance": 0.5, "willMost": 0.33, "willHurt": 5})
 
     def test_trees(self):
         found = rules.trees(self.settings, ["Root"])

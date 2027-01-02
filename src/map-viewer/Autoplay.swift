@@ -18,7 +18,7 @@ func decide(_ stage: Stage) -> Order {
     let enemy = seen.first ?? battle.living(.enemy).first
     if enemy == nil, let charge = battle.charge {
         let way = field.reach(from: unit.at, limit: .infinity), near = battle.reach(u).cost
-        if let end = charge.from.min(by: { (way.cost[$0] ?? .infinity, $0) < (way.cost[$1] ?? .infinity, $1) }),
+        if let end = field.places.indices.filter({ charge.within(field.places[$0]) }).min(by: { (way.cost[$0] ?? .infinity, $0) < (way.cost[$1] ?? .infinity, $1) }),
            let next = way.route(to: end).last(where: { near[$0] != nil }), next != unit.at { return .click(next) }
         return .press("2")
     }

@@ -64,6 +64,10 @@ func moment(_ name: String, field: Field, script: Stage.Script, seed: UInt64) ->
         guard fight(until: { down() != nil }), let u = down() else { return nil }
         for _ in 0..<110 { stage.advance(step) }
         return (stage, view([u], heading(u) + .pi, distance: 420))
+    case "broken":
+        guard fight(until: { !stage.broken.isEmpty }) else { return nil }
+        for _ in 0..<30 { stage.advance(step) }
+        return (stage, view([stage.shooter], heading(stage.shooter), tilt: 0.35, distance: 900))
     default: return nil
     }
 }
