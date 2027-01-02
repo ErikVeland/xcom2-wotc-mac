@@ -471,7 +471,7 @@ final class MapView: NSView {
         label.font = .monospacedSystemFont(ofSize: 15, weight: .medium)
         label.textColor = .white
         label.drawsBackground = true; label.backgroundColor = NSColor.black.withAlphaComponent(0.6)
-        label.frame = NSRect(x: 16, y: 16, width: size.width - 32, height: 66)
+        label.frame = NSRect(x: 16, y: 16, width: size.width - 32, height: 88)
         label.autoresizingMask = [.width, .maxYMargin]
         addSubview(label)
         renderer.queue.addResidencySet(metal.residencySet)

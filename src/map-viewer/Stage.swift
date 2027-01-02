@@ -15,7 +15,8 @@ final class Stage {
     private var waiting: [Event] = [], walk: [Point] = [], clock: Float = 0, pending: Event?
     private(set) var tracer: (from: Point, to: Point, colour: SIMD4<Float>)?, shooter = 0
     private(set) var blast: (at: Point, size: Float)?
-    private var way = Reach(), risky: Set<Int> = [], message = ""
+    private var way = Reach(), risky: Set<Int> = []
+    private(set) var message = ""
     private var lobs: [Int] = []  // where the chosen soldier can throw, while the player picks a place
     private var focus: Point?  // where the camera should look, when it changes
 
@@ -69,14 +70,18 @@ final class Stage {
     }
 
     func click() {
-        guard mine, let hover else { return }
+        guard mine else { return }
+        guard let hover else { message = aimed == nil ? "Nothing to do there." : "That click missed the enemy. Press 1 to fire."; return }
         if !lobs.isEmpty {
             if battle.toss(chosen, at: hover) { ordered() } else { message = "Too far to throw." }
             return
         }
         if let u = battle.units.indices.first(where: { standing[$0] && seen[$0] && battle.units[$0].at == hover }) {
             if battle.units[u].side == .squad { choose(u) } else if aimed == u { fire() } else { aim(u) }
-        } else if battle.move(chosen, to: hover) { ordered() }
+        } else if aimed != nil {  // a click that just misses the enemy must not send the soldier walking
+            aimed = nil
+            message = "No longer aiming. Click again to move there."
+        } else if battle.move(chosen, to: hover) { ordered() } else { message = "\(battle.units[chosen].kind.name) cannot move there." }
     }
 
     private func aim(_ t: Int) {
@@ -89,7 +94,9 @@ final class Stage {
         lobs = []
         if u.actions == 0 { message = "\(u.kind.name) has no actions left. Press Tab for another soldier, or Return to end your turn." }
         else if u.ammo == 0 { message = "Out of ammunition. Press 3 to reload." }
-        else if let aimed { if battle.shoot(chosen, aimed) { ordered() } }
+        else if let aimed {
+            if battle.shoot(chosen, aimed) { ordered() } else { self.aimed = nil; message = "\(u.kind.name) can no longer see that enemy. Press 1 to pick another." }
+        }
         else if let best = seen.max(by: { battle.odds(chosen, on: $0).hit < battle.odds(chosen, on: $1).hit }) { take(best) }
         else { message = battle.inView.isEmpty ? "No enemy in sight yet. Move towards the statue to find them." : "\(u.kind.name) cannot see an enemy from here. Move, or press Tab for another soldier." }
     }
@@ -111,8 +118,8 @@ final class Stage {
             aimed = nil
             message = lobs.isEmpty ? "No grenade left." : "Click where the grenade should land, or press 5 to keep it."
         case "1": fire()
-        case "2": if battle.watch(chosen) { ordered() }
-        case "3": if battle.reload(chosen) { ordered() }
+        case "2": if battle.watch(chosen) { ordered() } else { message = "Overwatch needs an action and ammunition." }
+        case "3": if battle.reload(chosen) { ordered() } else { message = battle.units[chosen].actions == 0 ? "Reloading needs an action." : "The magazine is full." }
         case "4": if battle.hunker(chosen) { ordered() } else { message = "Hunkering down needs cover." }
         case "6": if battle.plant(chosen) { ordered() } else { message = battle.charge?.planted == true ? "The charge is already planted." : "Stand at the foot of the statue to plant the charge." }
         default: battle.endTurn(); ordered()
@@ -240,7 +247,8 @@ final class Stage {
         if let aimed {
             let o = battle.odds(chosen, on: aimed), t = battle.units[aimed]
             text += "\n\(t.kind.name): \(o.hit)% to hit, \(min(o.critical, o.hit))% critical\(o.graze > 0 ? ", \(o.graze)% graze" : ""), \(["no", "half", "full"][o.cover]) cover, health \(t.health)/\(t.kind.health). Press 1 or click again to fire."
-        } else if !message.isEmpty { text += "\n" + message }
+        }
+        if !message.isEmpty { text += "\n" + message }
         return text
     }
 
@@ -251,7 +259,7 @@ final class Stage {
         var best = Float.infinity
         for u in battle.units.indices where standing[u] && seen[u] {
             let middle = shown[u] + Point(0, 0, 64), t = dot(middle - eye, ray), off = eye + ray * t - middle
-            if t > 0, t < best, abs(off.z) < 75, length(Point(off.x, off.y, 0)) < 32 { best = t; hover = battle.units[u].at }
+            if t > 0, t < best, abs(off.z) < 75, length(Point(off.x, off.y, 0)) < (u == aimed ? 48 : 36) { best = t; hover = battle.units[u].at }
         }
         if hover != nil { return }
         for i in lobs.isEmpty ? Array(way.cost.keys) : lobs {

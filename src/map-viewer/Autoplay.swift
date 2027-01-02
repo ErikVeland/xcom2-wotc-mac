@@ -58,8 +58,9 @@ func autoplay(field: Field, script: Stage.Script, first: UInt64, battles: Int) {
             }
         }
         func press(_ key: String) {
-            let start = now()
+            let start = now(), before = stage.status()
             _ = stage.press(key)
+            if !stage.busy, stage.status() == before, stage.message.isEmpty || !before.contains(stage.message) { fault("key \(key) gave no answer") }
             if key == "\r" { turns.append(now() - start) } else { orders.append(now() - start) }
             settle()
         }
@@ -75,6 +76,8 @@ func autoplay(field: Field, script: Stage.Script, first: UInt64, battles: Int) {
         settle()
         while battle.winner == nil, round <= 60, steps < 1000, faults.count < 200 {
             steps += 1
+            if stage.aimed == nil, steps % 2 == 0 { press("1") }  // it must aim, or say why not
+            if battle.units[stage.chosen].ammo == 0 { press("f"); press("1") }
             switch decide(stage) {
             case .press(let key): press(key); if key == "\r" { round += 1 }
             case .click(let place): click(place)
