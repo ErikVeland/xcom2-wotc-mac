@@ -18,6 +18,8 @@ struct Pack: Decodable {
     let vertices, indices, instances, area, paint, triangles: [Int]
     struct Thing: Decodable { let name: String, health: Int }
     let objects: [Thing]
+    let ladders: [[Float]]  // the foot of each, and the spot it leads to
+    let sounds: [String: [[Int]]]
     let figures: [Int]  // where the corners and indices of all soldiers are, and the number of indices
     let rules: Stage.Script
     let textures: [Texture]
@@ -80,7 +82,7 @@ final class Renderer {
     let figureIndices, bones, storedBones: MTLBuffer  // the stored ones hold every frame of every clip
     let figureShadow, figureShadowCutout: MTLRenderPipelineState, figureDraws: [[(draw: [Int], cut: Bool, pipeline: MTLRenderPipelineState)]], boneStart: [Int]
     let draws: [[Int]], groups: [Group], indexBytes: Int
-    let spheres: [SIMD4<Float>], field: Field, rules: Stage.Script
+    let spheres: [SIMD4<Float>], field: Field, rules: Stage.Script, speaker: Speaker?
     let sunDirection = simd_normalize(SIMD3<Float>(-0.45, -0.35, 0.82))
     static let sunTurn: Float = atan2(0.35, 0.45)  // a camera turned this way has the sun behind it
     var targets: (colour: MTLTexture, depth: MTLTexture)?
@@ -103,7 +105,7 @@ final class Renderer {
 
         let data = try Data(contentsOf: url, options: .alwaysMapped)
         func number(_ at: Int) -> Int { data.withUnsafeBytes { Int($0.loadUnaligned(fromByteOffset: at, as: UInt64.self)) } }
-        guard data.count > 24, data.prefix(7) == Data("GCPACK4".utf8) else { stop("Not a map pack from this version of pack.py.") }
+        guard data.count > 24, data.prefix(7) == Data("GCPACK5".utf8) else { stop("Not a map pack from this version of pack.py.") }
         let pack = try JSONDecoder().decode(Pack.self, from: data.subdata(in: number(8)..<number(8) + number(16)))
 
         func buffer(_ offset: Int, _ length: Int) -> MTLBuffer {
@@ -183,8 +185,10 @@ final class Renderer {
             }, (0..<pack.triangles[2]).map { raw.loadUnaligned(fromByteOffset: pack.triangles[1] + $0 * 4, as: Int32.self) })
         }
         field = Field(triangles: triangles, owner: owner, health: pack.objects.map(\.health),
+                      ladders: pack.ladders.map { Ladder(foot: Point($0[0], $0[1], $0[2]), head: Point($0[3], $0[4], $0[5])) },
                       corner: SIMD2(Float(pack.area[0]), Float(pack.area[1])), wide: pack.area[2], deep: pack.area[3])
         rules = pack.rules
+        speaker = Speaker(pack.sounds, in: data)
         let figureVertices = buffer(pack.figures[0], pack.figures[1] - pack.figures[0])
         figureIndices = buffer(pack.figures[1], pack.figures[2] * 4)
         bones = device.makeBuffer(length: Self.ahead * Self.figureLimit * Self.boneBytes, options: .storageModeShared)!
@@ -552,7 +556,9 @@ final class MapView: NSView {
         if metal.drawableSize != size { metal.drawableSize = size; metal.contentsScale = scale }
         guard let drawable = metal.nextDrawable() else { return }
         stage.advance(dt)
-        camera.show(director.advance(dt, stage), aspect: Float(size.width / size.height))
+        let view = director.advance(dt, stage)
+        camera.show(view, aspect: Float(size.width / size.height))
+        renderer.speaker?.advance(dt, new: stage.takeSounds(), mood: stage.mood, eye: view.eye, ahead: view.ahead)
         camera.cut = director.cut(stage)
         aim()
         if let at = clicked, !stage.busy {  // a click just before the playback ends still counts

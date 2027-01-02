@@ -110,6 +110,14 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
         check(kerb.places[at(kerb, 1, 1)!].step[0] == at(kerb, 2, 1, 16), "a kerb is a step")
         let roof = survey(Point(0, 0, 180), Point(2 * t, 5 * t, 192))
         check(at(roof, 0, 0) != nil && at(roof, 0, 0, 192) != nil && roof.reach(from: at(roof, 1, 1)!, limit: 99).cost[at(roof, 1, 1, 192)!] == nil, "storeys are separate")
+        let house = box(Point(2 * t, 2 * t, 0), Point(5 * t, 5 * t, 512)), yard = quad(Point(0, 0, 0), Point(5 * t, 0, 0), Point(5 * t, 5 * t, 0), Point(0, 5 * t, 0))
+        let tall = Field(triangles: yard + house, owner: [0, 0] + Array(repeating: 1, count: house.count / 3), ladders: [Ladder(foot: Point(1.5 * t, 2.5 * t, 0), head: Point(2.5 * t, 2.5 * t, 520))], corner: .zero, wide: 5, deep: 5)
+        let base = at(tall, 1, 2)!, ridge = at(tall, 2, 2, 512)!
+        check(tall.reach(from: base, limit: 9).cost[ridge] == 2 && tall.reach(from: ridge, limit: 2).cost[base] == 1, "a ladder costs one step for each storey up, and one down")
+        let up = tall.path([base, ridge])
+        check(up.count == 4 && up[1].x == up[2].x && up[2].z == 512, "a climber goes straight up the ladder")
+        tall.remove(1)
+        check(tall.rungs.isEmpty && tall.reach(from: base, limit: 9).cost[ridge] == nil, "a ladder to a destroyed roof leads nowhere")
         check(at(survey(Point(0, 0, 90), Point(t, t, 100)), 0, 0) == nil, "a low ceiling leaves no room to stand")
     }
 

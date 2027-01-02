@@ -9,6 +9,9 @@ struct Place {
     var open = true   // false once its floor has been destroyed
 }
 
+/// A ladder or a pipe that soldiers climb: where it meets the ground, and the spot on the next tile that it leads to.
+struct Ladder { let foot, head: Point }
+
 /// Shortest ways from one place to everything within a limit.
 struct Reach {
     var cost: [Int: Float] = [:], from: [Int: Int] = [:]
@@ -38,6 +41,7 @@ final class Field {
         static let drop: Float = 640      // the furthest way down
         static let bottom: Float = -64    // the ground is near 0; backdrop sheets lie further down
         static let headroom: Float = 130  // clear height needed above a floor
+        static let storey: Float = 256    // climbing a ladder costs one step for each of these, and coming down always costs one
         static let low: Float = 44, high: Float = 108  // an obstacle this far above the floor gives half or full cover
     }
     private(set) var places: [Place], links: [[(to: Int, cost: Float)]] = []
@@ -45,10 +49,12 @@ final class Field {
     private var solid: Solid
     private let corner: SIMD2<Float>, wide: Int, deep: Int  // the ground that is surveyed, in tiles
     private var columns: [[Int]] = []                       // the places on each tile
+    private let ladders: [Ladder]
+    private(set) var rungs: [(low: Int, high: Int, at: Point)] = []  // the two places that each usable ladder joins
 
     /// Work out the standing places, cover and steps of a map from its solid triangles. `owner` names the object of each triangle.
-    init(triangles: [Point], owner: [Int32] = [], health: [Int] = [], corner: SIMD2<Float>, wide: Int, deep: Int) {
-        (self.corner, self.wide, self.deep, self.health, places) = (corner, wide, deep, health, [])
+    init(triangles: [Point], owner: [Int32] = [], health: [Int] = [], ladders: [Ladder] = [], corner: SIMD2<Float>, wide: Int, deep: Int) {
+        (self.corner, self.wide, self.deep, self.health, self.ladders, places) = (corner, wide, deep, health, ladders, [])
         solid = Solid(corners: triangles, owner: owner, low: corner - Self.tile, wide: wide + 2, deep: deep + 2)
         columns = Array(repeating: [], count: wide * deep)
         survey(0..<wide, 0..<deep)
@@ -56,12 +62,13 @@ final class Field {
 
     /// The same ground, to be changed without changing this one.
     init(copying other: Field) {
-        (places, links, solid, health, corner, wide, deep, columns) = (other.places, other.links, other.solid, other.health, other.corner, other.wide, other.deep, other.columns)
+        (places, links, solid, health, ladders, rungs) = (other.places, other.links, other.solid, other.health, other.ladders, other.rungs)
+        (corner, wide, deep, columns) = (other.corner, other.wide, other.deep, other.columns)
     }
 
     /// A made-up ground with its places already known.
     init(places: [Place], triangles: [Point]) {
-        (self.places, health) = (places, [])
+        (self.places, health, ladders) = (places, [], [])
         let xs = places.map(\.position.x), ys = places.map(\.position.y)
         corner = SIMD2(xs.min() ?? 0, ys.min() ?? 0) - Self.tile / 2
         (wide, deep) = (Int(((xs.max() ?? 0) - corner.x) / Self.tile) + 1, Int(((ys.max() ?? 0) - corner.y) / Self.tile) + 1)
@@ -79,7 +86,38 @@ final class Field {
             let far = places[step[a]].step[b]
             if far >= 0, far == places[step[b]].step[a] { out.append((far, Float(2).squareRoot())) }
         }
+        for r in rungs where r.low == i || r.high == i {
+            let up = places[r.high].position.z - places[r.low].position.z
+            out.append(r.low == i ? (r.high, max(1, (up / Limit.storey).rounded(.down))) : (r.low, 1))
+        }
         return out
+    }
+
+    /// Find the places at both ends of every ladder. A ladder whose floor has gone leads nowhere.
+    private func lean() {
+        let old = rungs
+        rungs = ladders.compactMap { l in
+            func end(_ p: Point) -> Int? {
+                let x = Int(((p.x - corner.x) / Self.tile).rounded(.down)), y = Int(((p.y - corner.y) / Self.tile).rounded(.down))
+                guard x >= 0, x < wide, y >= 0, y < deep else { return nil }
+                return nearest(p, in: columns[x * deep + y].filter { abs(places[$0].position.z - p.z) <= Limit.level })
+            }
+            guard let low = end(l.foot), let high = end(l.head), low != high else { return nil }
+            let wall = Point(l.head.x - l.foot.x, l.head.y - l.foot.y, 0)
+            return (low, high, l.foot + wall / 8)
+        }
+        for i in Set((old + rungs).flatMap { [$0.low, $0.high] }) { links[i] = ways(i) }
+    }
+
+    /// The line that someone follows along a route: up and down at the ladder, or at the edge of a drop.
+    func path(_ route: [Int]) -> [Point] {
+        guard let first = route.first else { return [] }
+        return [places[first].position] + zip(route, route.dropFirst()).flatMap { a, b -> [Point] in
+            let from = places[a].position, to = places[b].position
+            if abs(to.z - from.z) <= Limit.level / 2 { return [to] }
+            let at = rungs.first { ($0.low, $0.high) == (a, b) || ($0.low, $0.high) == (b, a) }?.at ?? (from + to) / 2
+            return [Point(at.x, at.y, from.z), Point(at.x, at.y, to.z), to]
+        }
     }
 
     /// Take a destroyed object away, and work out the ground around it again. Returns whether there was anything to take.
@@ -121,6 +159,7 @@ final class Field {
         }
         each(1, edges)
         each(2) { i, _, _ in links[i] = ways(i) }
+        lean()
     }
 
     private func floors(_ x: Int, _ y: Int) -> [Point] {

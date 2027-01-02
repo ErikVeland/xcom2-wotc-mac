@@ -38,7 +38,7 @@ The panels are this viewer's own design, not the game's (`Screen.swift` and `Hud
 - **Mission:** plant the charge at the foot of the statue and kill every enemy, in either order. Planting needs one action left but does not use it, and it gives the squad away.
 - **Destruction:** a grenade breaks every object in its blast that is weak enough, and a missed shot may break the one that it lands on. Damage to objects does not add up, and misses spare the cover that the squad is using. Destroyed objects leave no cover.
 - **Will and bleeding out:** soldiers start with a random will. It drops when they first meet an enemy group or are wounded. A soldier who would die may bleed out instead, with a better chance for more will, and lives for four more turns. The squad loses when nobody is left who can act. New rookies cannot panic on this mission in the game, so there is no panic here.
-- **Movement:** soldiers walk or climb up to 64 units higher, climb over low walls, and drop down by up to 640 units, each for one step. A hidden soldier goes around the red tiles when it can. Falling hurts when the floor is destroyed.
+- **Movement:** soldiers walk or climb up to 64 units higher, climb over low walls, and drop down by up to 640 units, each for one step. They climb the map's ladders and drainpipes, one step for each storey up and one step down. A lit strip marks each ladder in reach, and a click on it climbs it. A hidden soldier goes around the red tiles when it can. Falling hurts when the floor is destroyed.
 - **Starting places:** the squad starts at one of the map's own starting points. Distance from the statue and some chance pick it.
 - **Enemies:** a patrol of three and a guard group of three walk between the corners of their own strips of ground, which lie across the line from the statue to the squad. They come looking when nothing happens for a while or when the squad slips past. The last of a group may run and join another. A group that meets the squad runs for cover at once. Noise and fallen friends draw in groups that have not.
 - **Decisions:** `Mind.swift` runs the game's decision trees. They cover jobs, targets, marking, overwatch, and the scores for each place to move to.
@@ -53,7 +53,7 @@ What still differs from the game:
 
 ## Soldiers
 
-`skeletal.py` reads the game's skeletal meshes and animations. `figures.py` follows the game's pawn, body part and weapon archetypes to build a rookie, a trooper and an officer. Each part keeps its own rest pose. The pack stores four clips for each soldier, as one bone matrix for each bone and frame: idle, run, fire and fall.
+`skeletal.py` reads the game's skeletal meshes and animations. `figures.py` follows the game's pawn, body part and weapon archetypes to build a rookie, a trooper and an officer. Each part keeps its own rest pose. The pack stores five clips for each soldier, as one bone matrix for each bone and frame: idle, run, fire, fall and climb.
 
 The viewer mixes the two nearest frames, and fades from one clip to the next in 0.15 seconds. The vertex shader then moves each corner with up to four bones. Soldiers walk at the speed of the run clip, 580 units a second, so their feet do not slide. They have their own shadow map, which is drawn again for each frame and fits closely around the soldiers in view.
 
@@ -70,7 +70,7 @@ The viewer mixes the two nearest frames, and fades from one clip to the next in 
 
 ## What is approximate
 
-- Standing places, cover and steps are worked out from the drawn meshes by `Field.swift`. They have not been compared with the game's own tile data. Anything low enough can be climbed, while in the game the map says what can. Ladders are missing.
+- Standing places, cover and steps are worked out from the drawn meshes by `Field.swift`. They have not been compared with the game's own tile data. Anything low enough can be climbed, while in the game the map says what can. The ladders do come from the map.
 - The building and road choices are one fixed, legal set. The game picks them at random.
 - Lighting is one sun, one shadow map and a plain sky, not the game's lighting.
 - Strength of lights and signs in daylight is one guessed number, `glow_scale` in `Shaders.metal`.

@@ -7,11 +7,12 @@ struct Look: Decodable {
     let bones: [Int]       // place in the pack, frames, bones in each frame
     let clips: [[Float]]   // first frame, number of frames and seconds, in the order of Clip
     let speed: Float       // how fast the run clip covers ground
+    let climb: Float       // and how fast the climbing clip goes up
     let shots: [Float]     // when the weapon goes off in the fire clip
     let muzzle: [Float]    // where its barrel ends at the first shot
     let draws: [[Int]]     // material, first index, number of indices
 }
-enum Clip: Int { case idle, run, fire, fall }
+enum Clip: Int { case idle, run, fire, fall, climb }
 
 /// What one soldier's body is doing. A new clip fades in over the old one.
 struct Motion {
@@ -41,7 +42,7 @@ struct Motion {
 
     /// The two stored frames around a moment, and how far it is between them.
     static func frames(_ clip: Clip, _ time: Float, _ look: Look) -> (Int, Int, Float) {
-        let c = look.clips[clip.rawValue], last = c[1] - 1, loops = clip == .idle || clip == .run
+        let c = look.clips[clip.rawValue], last = c[1] - 1, loops = clip == .idle || clip == .run || clip == .climb
         let turn = time / c[2], at = (loops ? turn - turn.rounded(.down) : min(turn, 1)) * last
         let low = min(at.rounded(.down), last), high = min(low + 1, last)
         return (Int(c[0] + low), Int(c[0] + high), at - low)

@@ -4,7 +4,7 @@ import numpy as np
 import skeletal
 from scene import matrix, mesh, structs
 
-CLIPS = ("idle", "run", "fire", "fall")
+CLIPS = ("idle", "run", "fire", "fall", "climb")
 HIDDEN = "HumanShared.Materials.Hidden"  # the game's own material for parts that are not drawn
 HANG = -5000  # how far the cape swings down from the shape it was modelled in, in the engine's angle units
 ANIMS = ("GameUnit_XComSoldier", "Soldier_ANIM.Anims.")
@@ -79,19 +79,19 @@ class Palette:
 def figure(lib, look, add_material):
     """Return the vertices, indices, draws, matrices and timing of one kind of soldier."""
     clips = {"idle": (*ANIMS, "AS_Soldier", "NO_IdleGunUpA"), "run": (*ANIMS, "AS_Soldier", "MV_RunFwdA"),
-             "fire": (look.rifle[0][0], ANIMS[1], "AS_AssaultRifle", look.fire), "fall": (*ANIMS, "AS_Death", "HL_DeathFiringA")}
+             "fire": (look.rifle[0][0], ANIMS[1], "AS_AssaultRifle", look.fire), "fall": (*ANIMS, "AS_Death", "HL_DeathFiringA"),
+             "climb": (*ANIMS, "AS_Soldier", "MV_ClimbLadderUp_LoopA")}
     clips = [clips[c] for c in CLIPS]
-    spans, speed = [], 0
+    spans, speed = [], {}
 
     def poses(bones):
         """Every frame of every clip, in the mesh's own space."""
-        nonlocal speed
         out, at = [], 0
         spans.clear()
         for name, (package, group, anims, clip) in zip(CLIPS, clips):
             turns, moves, seconds = skeletal.clip(lib, *find(lib, package, group + anims), clip, bones)
-            if name == "run":
-                speed = stay(turns, moves) * (len(moves) - 1) / seconds
+            if name in ("run", "climb"):
+                speed[name] = stay(turns, moves) * (len(moves) - 1) / seconds
             out.append(skeletal.pose(bones, turns, moves))
             spans.append([at, len(turns), round(seconds, 4)])
             at += len(turns)
@@ -180,7 +180,7 @@ def figure(lib, look, add_material):
     times = shots(lib, *clips[CLIPS.index("fire")])
     frame = spans[CLIPS.index("fire")][0] + round(times[0] * 30)
     return np.concatenate(vertices), np.concatenate(indices), palette.bake(), {
-        "clips": spans, "speed": round(float(speed), 2), "shots": times, "muzzle": (muzzle @ hand[frame])[:3].round(2).tolist(), "draws": draws}
+        "clips": spans, "speed": round(float(speed["run"]), 2), "climb": round(float(speed["climb"]), 2), "shots": times, "muzzle": (muzzle @ hand[frame])[:3].round(2).tolist(), "draws": draws}
 
 
 def shots(lib, package, group, anims, clip):

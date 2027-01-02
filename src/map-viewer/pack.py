@@ -79,6 +79,27 @@ def starts(lib, levels):
     return out
 
 
+def ladders(lib, levels):
+    """The foot and the head of every ladder and drainpipe in the playable square. Its head is one tile on, as high as its mesh."""
+    out = []
+    for name, at in levels:
+        p = lib.package(name)
+        level, *_ = p.find("TheWorld.PersistentLevel")
+        parts = {p.exports[r].outer: lib.ref(lib.values(p, r), "StaticMesh") for r in range(1, len(p.exports)) if p.cls(r) == "StaticMeshComponent"}
+        for r in range(1, len(p.exports)):
+            if p.cls(r) != "XComLadder" or p.exports[r].outer != level:
+                continue
+            ref = parts.get(r)
+            if not (ref and (hit := lib.resolve(*ref))):
+                raise ValueError(f"no mesh for {p.full(r)} in {name}")
+            z = mesh(*hit)[0]["pos"][:, 2]
+            m = lib.place(lib.values(p, r), {k: ACTOR[k] for k in ("Location", "Rotation")}) @ at
+            ends = np.array([[0, 0, 0, 1], [TILE, 0, z.max() - z.min(), 1]]) @ m
+            if ((ends[:, :2] >= AREA[0]) & (ends[:, :2] <= np.array(AREA[0]) + np.array(AREA[1]) * TILE)).all():
+                out.append(ends[:, :3].round(2).ravel().tolist())
+    return out
+
+
 class Writer:
     def __init__(self, path):
         self.f, self.at = open(path, "wb"), 0
@@ -222,7 +243,7 @@ def main():
         n += len(ms)
     head = {"levels": [[name, at.round(4).tolist()] for name, at in levels],
             "vertices": [out.add(b"".join(vertices)), nv], "indices": [out.add(b"".join(indices)), ni],
-            "instances": [out.add(b"".join(blob)), n], "area": [*AREA[0], *AREA[1]], "objects": objects,
+            "instances": [out.add(b"".join(blob)), n], "area": [*AREA[0], *AREA[1]], "objects": objects, "ladders": ladders(lib, levels), "sounds": {},
             "paint": [out.add(b"".join(paints)), painted],
             "triangles": [out.add(solid.astype("<f4").tobytes()), out.add(np.concatenate(owner).tobytes()), len(solid)],
             "rules": {**rules(a.game / "config"), "spawns": starts(lib, levels), "looks": looks},
@@ -231,7 +252,7 @@ def main():
     text_at = out.add(json.dumps(head).encode())
     length = out.at - text_at
     out.f.seek(0)
-    out.f.write(struct.pack("<8sQQ", b"GCPACK4\0", text_at, length))
+    out.f.write(struct.pack("<8sQQ", b"GCPACK5\0", text_at, length))
     out.f.close()
     print(f"{len(levels)} levels, {placed} placed meshes, {len(objects)} objects, {sum(o["health"] > 0 for o in objects)} of them breakable, {len(meshes)} unique, "
           f"{sum(r[2] * r[5] for r in rows) // 3:,} triangles, {len(materials)} materials, {len(textures)} textures, {out.at / 1e6:.0f} MB")

@@ -22,6 +22,11 @@ final class Stage {
     private var shooting: Director.Scene?
     /// What the camera should show.
     var scene: Director.Scene { shooting ?? (mine ? aimed.map { .aim(chosen, $0) } : nil) ?? .plan }
+    private var heard: [Heard] = [], tread = Tread()
+    /// The sounds since the last time that someone asked.
+    func takeSounds() -> [Heard] { defer { heard = [] }; return heard }
+    /// The music changes once the enemy knows, or is seen.
+    var mood: Mood { battle.units.indices.contains { battle.units[$0].side == .enemy && standing[$0] && seen[$0] } ? .fight : .calm }
     private var focus: Point?  // where the camera should look, when it changes
 
     /// The rules and the soldiers' looks, which the pack keeps together.
@@ -70,18 +75,19 @@ final class Stage {
 
     private func nextSoldier() {
         let squad = battle.living(.squad), after = squad.filter { $0 > chosen } + squad.filter { $0 <= chosen }
-        if let next = after.first(where: { battle.units[$0].actions > 0 }) ?? after.first { choose(next) }
+        if let next = after.first(where: { battle.units[$0].actions > 0 }) ?? after.first { choose(next); heard.append(Heard(.select)) }
     }
 
     func click() {
         guard mine else { return }
+        defer { refuse() }
         guard let hover else { message = aimed == nil ? "Nothing to do there." : "That click missed the enemy. Press 1 to fire."; return }
         if !lobs.isEmpty {
             if battle.toss(chosen, at: hover) { ordered() } else { message = "Too far to throw." }
             return
         }
         if let u = battle.units.indices.first(where: { standing[$0] && seen[$0] && battle.units[$0].at == hover }) {
-            if battle.units[u].side == .squad { choose(u) } else if aimed == u { fire() } else { aim(u) }
+            if battle.units[u].side == .squad { choose(u); heard.append(Heard(.select)) } else if aimed == u { fire() } else { aim(u) }
         } else if aimed != nil {  // a click that just misses the enemy must not send the soldier walking
             aimed = nil
             message = "No longer aiming. Click again to move there."
@@ -106,7 +112,10 @@ final class Stage {
     }
 
     /// A click on an enemy's sign at the side of the screen.
-    func pick(_ t: Int) { if mine { aimed == t ? fire() : aim(t) } }
+    func pick(_ t: Int) { if mine { aimed == t ? fire() : aim(t); refuse() } }
+
+    /// An order that led to nothing but words gets a sound of its own.
+    private func refuse() { if !busy, aimed == nil, lobs.isEmpty, !message.isEmpty { heard.append(Heard(.refuse)) } }
 
     private func take(_ t: Int) { aimed = t; message = ""; motions[chosen].face(shown[t] - shown[chosen]) }
 
@@ -114,6 +123,7 @@ final class Stage {
     func press(_ key: String) -> Bool {
         guard ["\t", "1", "2", "3", "4", "5", "6", "\r", "f"].contains(key) else { return false }
         guard mine else { return true }
+        defer { refuse() }
         switch key {
         case "\t": nextSoldier()
         case "f":
@@ -157,12 +167,22 @@ final class Stage {
             if let shot = pending { pending = nil; land(shot); return }
         }
         if !walk.isEmpty, case .walk(let u, _)? = waiting.first {
-            var left = dt * look(u).speed  // the run clip's own, so that feet stay where they land
-            while left > 0, let next = walk.first {
+            var time = dt
+            while time > 0, let next = walk.first {
                 let gap = next - shown[u], far = length(gap)
                 motions[u].face(gap)
+                let climbs = abs(gap.z) > far / 2
+                if climbs != (motions[u].clip == .climb) {
+                    motions[u].play(climbs ? .climb : .run)
+                    // Someone on a ladder faces the wall, on the way down too.
+                    let at = shown[u], on = field.rungs.contains { length(Point($0.at.x - at.x, $0.at.y - at.y, 0)) < 1 }
+                    if climbs, walk.count > 1, gap.z > 0 || on { let out = walk[1] - next; motions[u].face(gap.z > 0 ? out : -out) }
+                }
+                // At the clip's own speed, hands and feet stay where they land. A drop is quicker than a climb.
+                let left = time * (climbs ? gap.z > 0 ? look(u).climb : look(u).climb * 2 : look(u).speed)
+                if tread.moves(min(far, left), climbing: climbs) { heard.append(Heard(climbs ? .rung : .step, at: shown[u])) }
                 if far > left { shown[u] += gap / far * left; focus = shown[u]; return }
-                shown[u] = next; left -= far
+                shown[u] = next; time *= 1 - far / max(left, 0.001)
                 walk.removeFirst()
             }
             if walk.isEmpty { waiting.removeFirst(); motions[u].play(.idle) }
@@ -183,37 +203,50 @@ final class Stage {
         case .walk(let u, let route) where unseen(u):
             shown[u] = field.places[route.last!].position
         case .walk(let u, let route):
-            walk = route.map { field.places[$0].position }
+            walk = field.path(route)
             motions[u].play(.run)
+            if battle.units[u].side == .squad { heard.append(Heard(.sayMove, at: shown[u])) }
             return
         case .shot(let u, let t, _, _):  // the weapon goes off a little way into the clip
+            let ours = battle.units[u].side == .squad
+            heard += look(u).shots.map { Heard(ours ? .rifle : .enemyRifle, at: shown[u] + Point(0, 0, Field.chest), after: $0) }
+            if ours { heard.append(Heard(.sayFire, at: shown[u])) }
             motions[u].face(shown[t] - shown[u])
             motions[u].play(.fire)
             (pending, clock) = (event, look(u).shots.first ?? 0)
             shooting = .fire(u, t)
-        case .bleeds(let u): (standing[u], health[u]) = (false, 1); motions[u].play(.fall); message += " \(name(u)) is bleeding out."; clock = 1
+        case .bleeds(let u): (standing[u], health[u]) = (false, 1); motions[u].play(.fall); heard.append(Heard(.fallen, at: shown[u])); message += " \(name(u)) is bleeding out."; clock = 1
         case .fell(let u) where !standing[u]: health[u] = 0; message = "\(name(u)) has died."; clock = 1  // someone who was bleeding out
-        case .fell(let u): standing[u] = false; motions[u].play(.fall); message += " \(name(u)) is down."; clock = 1
+        case .fell(let u): standing[u] = false; motions[u].play(.fall); heard.append(Heard(.fallen, at: shown[u])); message += " \(name(u)) is down."; clock = 1
         case .note(let u, _) where unseen(u): break
-        case .note(let u, let text): message = "\(name(u)): \(text)."; clock = 0.5
+        case .note(let u, let text):
+            let ours = battle.units[u].side == .squad
+            switch text {
+            case "Overwatch": heard += [Heard(.watch, at: shown[u])] + (ours ? [Heard(.sayWatch, at: shown[u])] : [])
+            case "Reloaded": heard += [Heard(.reload, at: shown[u])] + (ours ? [Heard(.sayReload, at: shown[u])] : [])
+            case "Hunkered down": heard.append(Heard(.hunker, at: shown[u]))
+            default: break
+            }
+            message = "\(name(u)): \(text)."; clock = 0.5
         case .thrown(let u, let place, _):
             let end = field.places[place].position
             motions[u].face(end - shown[u])
             shooter = u
             tracer = (shown[u] + Point(0, 0, Field.eye), end + Point(0, 0, 8), SIMD4(1, 0.75, 0.2, 0.9))
             (pending, clock) = (event, 0.6)
-        case .planted(let u): message = "\(name(u)) planted the charge on the statue."; clock = 1
+            heard += [Heard(.sayGrenade, at: shown[u]), Heard(.throwing, at: shown[u])]
+        case .planted(let u): heard.append(Heard(.plant, at: shown[u])); message = "\(name(u)) planted the charge on the statue."; clock = 1
         case .stray(let p): stray = p
-        case .broke(let objects): broken.formUnion(objects)
+        case .broke(let objects): heard.append(Heard(.crash, at: stray ?? blast?.at)); broken.formUnion(objects)
         case .dropped(let u, let place): shown[u] = field.places[place].position
         case .hurt(let u, let n): health[u] = max(health[u] - n, 0); message += " \(name(u)) fell for \(n)."; clock = 0.7
         case .inView(let now): for u in seen.indices where battle.units[u].side == .enemy && standing[u] { seen[u] = now.contains(u) }
-        case .exposed(let u): focus = shown[u]; message = "\(name(u)) has been found out. The squad is no longer hidden."; clock = 1
+        case .exposed(let u): heard.append(Heard(.sayFound, at: shown[u])); focus = shown[u]; message = "\(name(u)) has been found out. The squad is no longer hidden."; clock = 1
         case .noticed(let group):
-            if let first = group.first(where: { seen[$0] }) { focus = shown[first] }
+            if let first = group.first(where: { seen[$0] }) { focus = shown[first]; heard.append(Heard(.enemyAlert, at: shown[first])) }
             message = "The enemy has seen you and runs for cover."; clock = 1
-        case .turn(let side): self.side = side; message = side == .squad ? "Your turn." : "Enemy turn."; clock = 0.5
-        case .over(let won): message = won ? "The statue is rigged and the enemy is gone. You won. Press R for another battle." : "Your squad is lost. Press R to try again."
+        case .turn(let side): self.side = side; heard.append(Heard(side == .squad ? .ourTurn : .enemyTurn)); message = side == .squad ? "Your turn." : "Enemy turn."; clock = 0.5
+        case .over(let won): heard.append(Heard(won ? .won : .lost)); message = won ? "The statue is rigged and the enemy is gone. You won. Press R for another battle." : "Your squad is lost. Press R to try again."
         }
         waiting.removeFirst()
     }
@@ -226,6 +259,7 @@ final class Stage {
             message = hits.isEmpty ? "The grenade hit nobody." : "The grenade hit \(hits.joined(separator: ", "))."
             blast = (field.places[place].position, (battle.units[u].kind.grenade?.radius ?? 0) * Battle.metre * 2)
             clock = 0.7
+            heard.append(Heard(.blast, at: field.places[place].position))
             return
         }
         guard case .shot(let u, let t, let outcome, let reaction) = event else { return }
@@ -238,6 +272,9 @@ final class Stage {
         case .hit(let n): health[t] = max(health[t] - n, 0); message = "\(lead)\(from) hit \(to) for \(n)."
         case .critical(let n): health[t] = max(health[t] - n, 0); message = "\(lead)Critical! \(from) hit \(to) for \(n)."
         }
+        heard.append(Heard(outcome == .miss ? .miss : .hit, at: end))
+        if outcome != .miss, health[t] > 0 { heard.append(Heard(battle.units[t].side == .squad ? .sayHurt : .enemyHurt, at: shown[t], after: 0.2)) }
+        if health[t] == 0, battle.units[u].side == .squad { heard.append(Heard(.sayKill, at: shown[u], after: 0.9)) }
         shooter = u
         tracer = (shown[u] + Figure.turned(Point(muzzle[0], muzzle[1], muzzle[2]), motions[u].heading), end, outcome == .miss ? SIMD4(1, 1, 1, 0.8) : SIMD4(1, 0.35, 0.1, 1))
         let fell = health[t] == 0
@@ -257,11 +294,25 @@ final class Stage {
             if t > 0, t < best, abs(off.z) < 75, length(Point(off.x, off.y, 0)) < (u == aimed ? 48 : 36) { best = t; hover = battle.units[u].at }
         }
         if hover != nil { return }
+        for (foot, end) in lobs.isEmpty ? climbs : [] {  // a roof is often out of view from below, so the ladder itself can be clicked
+            let middle = foot + Point(0, 0, 90), t = dot(middle - eye, ray), off = eye + ray * t - middle
+            if t > 0, t < best, foot.z < cut, abs(off.z) < 90, length(Point(off.x, off.y, 0)) < 36 { best = t; hover = end }
+        }
+        if hover != nil { return }
         for i in lobs.isEmpty ? Array(way.cost.keys) : lobs {
             let p = field.places[i].position, t = (p.z - eye.z) / ray.z
             guard p.z < cut, t > 0, t < best else { continue }
             let off = eye + ray * t - p
             if max(abs(off.x), abs(off.y)) <= Field.tile / 2 { best = t; hover = i }
+        }
+    }
+
+    /// The ladders within reach: where each stands on the chosen soldier's side, and the place at its other end.
+    private var climbs: [(foot: Point, end: Int)] {
+        let z = shown[chosen].z
+        return field.rungs.compactMap { r in
+            let low = field.places[r.low].position.z, high = field.places[r.high].position.z, up = abs(low - z) <= abs(high - z), end = up ? r.high : r.low
+            return way.cost[end] == nil ? nil : (Point(r.at.x, r.at.y, up ? low : high), end)
         }
     }
 
@@ -296,9 +347,13 @@ final class Stage {
             let colour = risky.contains(i) ? SIMD4<Float>(1, 0.1, 0.1, 0.3) : cost <= one ? SIMD4(0.1, 0.6, 1, 0.20) : SIMD4(1, 0.75, 0.1, 0.16)
             shape(field.places[i].position + lift, Point(88, 0, 0), Point(0, 88, 0), colour)
         }
+        for (foot, end) in climbs {  // a cross of two strips, to be seen from every side
+            let colour = end == hover ? SIMD4<Float>(1, 1, 1, 0.9) : SIMD4(0.1, 0.8, 1, 0.6)
+            for across in [Point(14, 0, 0), Point(0, 14, 0)] { shape(foot + Point(0, 0, 90), across, Point(0, 0, 140), colour) }
+        }
         if let aimed { line(shown[chosen] + Point(0, 0, Field.eye), shown[aimed] + Point(0, 0, Field.chest), 3, SIMD4(1, 0.2, 0.1, 0.8)) }
         guard let hover, way.cost[hover] != nil else { return out }
-        let route = way.route(to: hover).map { field.places[$0].position + lift * 2 }
+        let route = field.path(way.route(to: hover)).map { $0 + lift * 2 }
         for (a, b) in zip(route, route.dropFirst()) { line(a, b, 10, SIMD4(1, 1, 1, 0.9)) }
         // Shields stand at the edges of the tile: short for half cover, tall for full cover.
         for (side, cover) in field.places[hover].cover.enumerated() where cover > 0 {
