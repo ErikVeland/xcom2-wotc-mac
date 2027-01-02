@@ -5,19 +5,26 @@ struct Place {
     var position: Point
     var step: [Int]   // the neighbour on each side (+x, +y, -x, -y), or -1
     var cover: [Int]  // 0 none, 1 half, 2 full
-    var climb = [-1, -1, -1, -1]  // the neighbour reached by climbing over or onto something low, or -1
+    var climb = [-1, -1, -1, -1]  // the neighbour reached by climbing over or onto something low or by dropping down, or -1
     var open = true   // false once its floor has been destroyed
 }
 
 /// Shortest ways from one place to everything within a limit.
 struct Reach {
     var cost: [Int: Float] = [:], from: [Int: Int] = [:]
+    private var detour: [Int: [Int]] = [:]
 
     func route(to i: Int) -> [Int] {
+        if let detour = detour[i] { return detour }
         guard cost[i] != nil else { return [] }
         var out = [i]
         while let j = from[out.last!] { out.append(j) }
         return out.reversed()
+    }
+
+    /// Go another way to every place that `other` reaches as well.
+    mutating func prefer(_ other: Reach, unless same: (Int) -> Bool) {
+        for (i, c) in other.cost where cost[i] != nil && !same(i) { (cost[i], detour[i]) = (c, other.route(to: i)) }
     }
 }
 
@@ -26,8 +33,9 @@ final class Field {
     static let sides = [Point(1, 0, 0), Point(0, 1, 0), Point(-1, 0, 0), Point(0, -1, 0)]
     /// Heights in map units. The game keeps its own tile data, so these limits are estimates from the drawn meshes.
     private enum Limit {
-        static let step: Float = 40       // tallest rise a soldier walks up without climbing
-        static let climb: Float = 96      // tallest ledge that a soldier climbs onto
+        static let level: Float = 64      // the game's unit of height: a soldier walks or climbs up one at most
+        static let over: Float = 32       // how far apart the floors on both sides of something climbed over may be
+        static let drop: Float = 640      // the furthest way down
         static let bottom: Float = -64    // the ground is near 0; backdrop sheets lie further down
         static let headroom: Float = 130  // clear height needed above a floor
         static let low: Float = 44, high: Float = 108  // an obstacle this far above the floor gives half or full cover
@@ -133,9 +141,10 @@ final class Field {
             let (nx, ny) = (x + Int(over.x), y + Int(over.y))
             places[i].climb[side] = -1
             guard !isHigh, nx >= 0, nx < wide, ny >= 0, ny < deep else { continue }
-            let near = columns[nx * deep + ny].map { (place: $0, rise: places[$0].position.z - p.z) }.filter { abs($0.rise) <= Limit.climb }
-            guard let next = near.min(by: { abs($0.rise) < abs($1.rise) }) else { continue }
-            if !isLow, abs(next.rise) <= Limit.step { places[i].step[side] = next.place } else { places[i].climb[side] = next.place }
+            // The highest floor that is not too far up is the one underfoot there. It is a step, something to climb, or a drop.
+            let near = columns[nx * deep + ny].map { (place: $0, rise: places[$0].position.z - p.z) }.filter { $0.rise <= Limit.level && $0.rise >= -Limit.drop }
+            guard let next = near.max(by: { $0.rise < $1.rise }) else { continue }
+            if !isLow, abs(next.rise) <= Limit.level { places[i].step[side] = next.place } else if !isLow || abs(next.rise) <= Limit.over || next.rise > 0 { places[i].climb[side] = next.place }
         }
     }
 

@@ -32,7 +32,7 @@ private let numbers = Numbers(
     angleNear: 10, angleFar: 40, angleTiles: 11, angleBonus: 0.5, reaction: 0.3, reactionDash: 0.4, graze: 0.5,
     fullSquad: 4, assistFrom: 50, assistMost: 95, missStreak: 10, hitStreak: 0, lostOurs: 10, lostTheirs: -10, assist: 1.1,
     markAim: 10, markCritical: 0, markCooldown: 2, markTurns: 2, forgetAfter: 10, difficulty: 1,
-    bleedTurns: 4, bleedHarder: 10, willSight: 0.05, willChance: 0.5, willMost: 0.33, willHurt: 5,
+    fall: 2, bleedTurns: 4, bleedHarder: 10, willSight: 0.05, willChance: 0.5, willMost: 0.33, willHurt: 5,
     noCover: -4, midCover: 1, leaderCover: 2.5, goodCover: 1.1, distanceScale: 16, linger: 0.75, spread: 6, spreadLeast: 0.2)
 
 /// A small tree in the style of the game's: run for cover when met, then move once, and shoot or keep watch.
@@ -103,6 +103,9 @@ private func battle(_ f: Field, _ squad: [(Kind, Int)], _ pods: [[(Kind, Int)]],
         crate.remove(1)
         check(!crate.places[top].open && crate.below(top) == at(crate, 2, 2), "someone on a destroyed crate lands on the ground")
         check(crate.reach(from: beside, limit: 1).cost[crate.below(top)!] != nil, "the ground under it can be walked on")
+        let deck = survey(Point(2 * t, 2 * t, 300), Point(5 * t, 5 * t, 310)), edge = at(deck, 2, 2, 310)!, under = at(deck, 1, 2)!
+        check(deck.reach(from: edge, limit: 1).cost[under] == 1, "a drop costs one step")
+        check(deck.reach(from: under, limit: 99).cost[edge] == nil, "nobody climbs a storey without a ladder")
         let kerb = survey(Point(2 * t, 0, -1), Point(5 * t, 5 * t, 16))
         check(kerb.places[at(kerb, 1, 1)!].step[0] == at(kerb, 2, 1, 16), "a kerb is a step")
         let roof = survey(Point(0, 0, 180), Point(2 * t, 5 * t, 192))

@@ -194,6 +194,7 @@ final class Stage {
         case .stray(let p): stray = p
         case .broke(let objects): broken.formUnion(objects)
         case .dropped(let u, let place): shown[u] = field.places[place].position
+        case .hurt(let u, let n): health[u] = max(health[u] - n, 0); message += " \(name(u)) fell for \(n)."; clock = 0.7
         case .inView(let now): for u in seen.indices where battle.units[u].side == .enemy && standing[u] { seen[u] = now.contains(u) }
         case .exposed(let u): focus = shown[u]; message = "\(name(u)) has been found out. The squad is no longer hidden."; clock = 1
         case .noticed(let group):

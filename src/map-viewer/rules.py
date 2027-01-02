@@ -31,7 +31,7 @@ NUMBERS = {
     "markAim": ("gamecore", "XComGame.X2Effect_Marked", "ACCURACY_CHANCE_BONUS"),
     "markCritical": ("gamecore", "XComGame.X2Effect_Marked", "CRIT_CHANCE_BONUS"),
     "markCooldown": ("gamedata_soldierskills", None, "MARK_TARGET_LOCAL_COOLDOWN"),
-    "bleedTurns": (*STATE, "BLEEDINGOUT_TURNS"), "bleedHarder": (*STATE, "BLEEDOUT_BASE"),
+    "fall": ("gamecore", None, "MinimumFallingDamage"), "bleedTurns": (*STATE, "BLEEDINGOUT_TURNS"), "bleedHarder": (*STATE, "BLEEDOUT_BASE"),
     "forgetAfter": ("ai", None, "RemoveAlertDataOlderThanAge"),
     "noCover": (*MIND, "CALC_NO_COVER_FACTOR"), "midCover": (*MIND, "CALC_MID_COVER_FACTOR"),
     "goodCover": (*MIND, "CALC_FULL_COVER_FACTOR"), "leaderCover": (*MIND, "CALC_FULL_COVER_FACTOR_POD_LEADER"),

@@ -458,7 +458,7 @@ final class MapView: NSView {
     private var stage: Stage
     private let label = NSTextField(wrappingLabelWithString: "")
     private var seed: UInt64
-    private var pointer: SIMD2<Float>?, pressed: NSPoint?, dragged = false, goal: SIMD3<Float>?
+    private var pointer: SIMD2<Float>?, pressed: NSPoint?, dragged = false, clicked: CFTimeInterval?, goal: SIMD3<Float>?
     private var held = Set<String>(), tapped: [String] = [], link: CADisplayLink?, last = CACurrentMediaTime()
 
     init(renderer: Renderer, camera: Camera, seed: UInt64, size: NSSize) {
@@ -486,10 +486,10 @@ final class MapView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
-        guard !event.isARepeat, let k = event.charactersIgnoringModifiers?.lowercased() else { return }
+        guard !event.isARepeat, let k = event.characters(byApplyingModifiers: [])?.lowercased() else { return }
         held.insert(k); tapped.append(k)  // a quick tap can be over before the next frame
     }
-    override func keyUp(with event: NSEvent) { if let k = event.charactersIgnoringModifiers?.lowercased() { held.remove(k) } }
+    override func keyUp(with event: NSEvent) { if let k = event.characters(byApplyingModifiers: [])?.lowercased() { held.remove(k) } }
     override func resignFirstResponder() -> Bool { held.removeAll(); return true }
     override func scrollWheel(with event: NSEvent) {
         camera.distance = min(max(camera.distance * exp(-Float(event.scrollingDeltaY) * 0.01), 300), 12000)
@@ -507,7 +507,7 @@ final class MapView: NSView {
     override func mouseDown(with event: NSEvent) { (dragged, pressed) = (false, event.locationInWindow) }
     override func mouseUp(with event: NSEvent) {
         pointer = point(event)
-        if !dragged { aim(); stage.click() }
+        if !dragged { clicked = CACurrentMediaTime() }
     }
     private func aim() {
         guard let pointer else { return }
@@ -539,6 +539,10 @@ final class MapView: NSView {
         guard let drawable = metal.nextDrawable() else { return }
         aim()
         stage.advance(dt)
+        if let at = clicked, !stage.busy {  // a click just before the playback ends still counts
+            clicked = nil
+            if now - at < 1 { aim(); stage.click() }
+        }
         let early = stage.busy ? tapped.last { ["\t", "1", "2", "3", "4", "5", "6", "f"].contains($0) } : nil  // pressed during playback, so it waits
         for key in tapped { _ = stage.press(key) }
         if tapped.contains("r"), stage.battle.winner != nil {

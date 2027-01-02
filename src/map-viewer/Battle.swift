@@ -34,6 +34,7 @@ struct Numbers: Decodable {
     let assist: Float
     let markAim, markCritical, markCooldown, markTurns: Int
     let forgetAfter, difficulty: Int
+    let fall: Int                     // damage for each storey
     let bleedTurns, bleedHarder: Int  // how long someone bleeds out, and what is taken from will for the chance of it
     let willSight, willChance, willMost, willHurt: Float  // losses: share for each enemy first seen, its chance, the most of those in all, and points for a wound
     let noCover, midCover, leaderCover, goodCover, distanceScale, linger, spread, spreadLeast: Float
@@ -86,7 +87,7 @@ struct Blow: Equatable { let unit, damage: Int }
 /// What happened, in order, for the screen to play back.
 enum Event: Equatable {
     case stray(Point)  // where the shot that comes next lands, when it misses
-    case walk(Int, [Int]), shot(Int, Int, Outcome, reaction: Bool), thrown(Int, Int, [Blow]), planted(Int), broke([Int]), dropped(Int, Int), bleeds(Int), fell(Int), note(Int, String)
+    case walk(Int, [Int]), shot(Int, Int, Outcome, reaction: Bool), thrown(Int, Int, [Blow]), planted(Int), broke([Int]), dropped(Int, Int), hurt(Int, Int), bleeds(Int), fell(Int), note(Int, String)
     case exposed(Int), noticed([Int]), inView([Int]), turn(Side), over(won: Bool)
 }
 
@@ -104,7 +105,7 @@ struct Dice: RandomNumberGenerator {
 }
 
 final class Battle {
-    static let metres: Float = 1.5, metre: Float = 64  // metres in a tile, and the map's units in a metre
+    static let metres: Float = 1.5, metre: Float = 64, storey: Float = 256  // metres in a tile, and the map's units in a metre and a storey
     let field: Field, numbers: Numbers, minds: Minds
     private(set) var units: [Unit], turn = Side.squad, round = 1, winner: Side?
     private(set) var charge: Charge?
@@ -160,7 +161,16 @@ final class Battle {
     /// `moves` is how many actions may be spent, or all of them.
     func reach(_ u: Int, moves: Int? = nil) -> Reach {
         guard ready(u) else { return Reach() }
-        return field.reach(from: units[u].at, limit: units[u].kind.steps * Float(moves ?? units[u].actions), blocked: known(to: u))
+        let limit = units[u].kind.steps * Float(moves ?? units[u].actions), taken = known(to: u)
+        var out = field.reach(from: units[u].at, limit: limit, blocked: taken)
+        guard units[u].hidden else { return out }
+        // A hidden soldier goes around the places where it would be noticed, if there is a way.
+        let risky = Set(out.cost.keys.filter(exposes))
+        if !risky.isEmpty {
+            let shortest = out
+            out.prefer(field.reach(from: units[u].at, limit: limit, blocked: taken.union(risky))) { !shortest.route(to: $0).contains(where: risky.contains) }
+        }
+        return out
     }
 
     func targets(_ u: Int) -> [Int] { foes(of: u).filter { !units[$0].hidden && sees(u, $0) } }
@@ -237,7 +247,7 @@ final class Battle {
         events.append(.thrown(u, place, blows))
         if units[u].hidden { expose(u) }
         for blow in blows { hurt(blow.unit, blow.damage, by: u) }
-        destroy(field.objects(near: field.places[place].position + Point(0, 0, 8), within: g.radius * Self.metre), g.breaks)
+        destroy(field.objects(near: field.places[place].position + Point(0, 0, 8), within: g.radius * Self.metre), g.breaks, by: u)
         hear(u, at: place, g.noise)
         look()
         settle()
@@ -383,7 +393,7 @@ final class Battle {
         if units[u].hidden { expose(u) }
         if outcome.damage > 0 { hurt(t, outcome.damage, by: u) }
         if units[t].alive { tell(t, Clue(cause: .shotAt, sort: .guess, place: units[u].at, source: u, turn: round)) }
-        if let lands { destroy([lands.object], kind.breaks) }
+        if let lands { destroy([lands.object], kind.breaks, by: u) }
         hear(u, at: units[u].at, kind.noise, except: t)
         look()
     }
@@ -442,15 +452,19 @@ final class Battle {
     }
 
     /// One blow has to be strong enough by itself, because damage to objects does not add up.
-    private func destroy(_ objects: Set<Int>, _ damage: Int) {
+    private func destroy(_ objects: Set<Int>, _ damage: Int, by culprit: Int) {
         let broken = objects.filter { field.toughness($0) > 0 && field.toughness($0) <= damage && field.remove($0) }.sorted()
         guard !broken.isEmpty else { return }
         events.append(.broke(broken))
+        var falls: [(Int, Int)] = []
         for u in units.indices where units[u].alive && !field.places[units[u].at].open {
             guard let floor = field.below(units[u].at) else { continue }
+            let storeys = Int((field.places[units[u].at].position.z - field.places[floor].position.z) / Self.storey)
             units[u].at = floor
             events.append(.dropped(u, floor))
+            if storeys > 0 { falls.append((u, storeys * numbers.fall)) }
         }
+        for (u, damage) in falls { events.append(.hurt(u, damage)); hurt(u, damage, by: culprit) }
     }
 
     // MARK: What the enemy knows
